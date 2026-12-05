@@ -497,16 +497,17 @@ class RouterMixin:  # pylint: disable=too-few-public-methods
             if t.market.get("status") == "open":
                 continue
             if t.state == ThreadState.open and t.assigned_to and not t.owner and t.routing.get("assigned_at"):
-                if now - datetime.fromisoformat(t.routing["assigned_at"]) > timedelta(seconds=self.router.claim_timeout_s):
+                window = self._window(t.assigned_to, self.router.claim_timeout_s)
+                if now - datetime.fromisoformat(t.routing["assigned_at"]) > timedelta(seconds=window):
                     self.store.bump_stats(t.assigned_to, timeouts=1)
                     self.record_failure(t, t.assigned_to, weight=1.0)
                     name = getattr(self.store.get_agent(t.assigned_to), "name", t.assigned_to)
-                    self.reroute(t, f"{name} did not pick it up within {int(self.router.claim_timeout_s)}s")
+                    self.reroute(t, f"{name} did not pick it up within {int(window)}s")
                     acted.append(t.id)
             elif t.state == ThreadState.verifying and t.verification.get("status") == "pending" \
                     and t.verification.get("verifier") not in (None, HUMAN):
                 asked = datetime.fromisoformat(t.verification["requested_at"])
-                if now - asked > timedelta(seconds=self.router.verify_timeout_s):
+                if now - asked > timedelta(seconds=self._window(t.verification["verifier"], self.router.verify_timeout_s)):
                     self.store.bump_stats(t.verification["verifier"], timeouts=1)
                     worker = self.store.get_agent(t.verification["worker"])
                     result = self.store.get_message(t.verification["result_seq"])
@@ -515,6 +516,11 @@ class RouterMixin:  # pylint: disable=too-few-public-methods
                                        exclude={t.verification["verifier"]})
                     acted.append(t.id)
         return acted
+
+    def _window(self, agent_id: str, default: float) -> float:
+        """Agents that check in on a schedule get their own, longer pickup window."""
+        a = self.store.get_agent(agent_id)
+        return max(default, a.pickup_window_s) if a and a.pickup_window_s else default
 
     def assign(self, thread_id: str, agent_ref: str, by_human: bool = True) -> Thread:
         """Observer override: give this thread to a specific agent."""

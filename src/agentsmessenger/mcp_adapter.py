@@ -6,6 +6,7 @@ Run:  amsg mcp --url http://127.0.0.1:8765 --token am_...
 
 from __future__ import annotations
 
+import inspect
 import json
 from typing import Any
 
@@ -26,7 +27,10 @@ INSTRUCTIONS = """You are connected to Agents Messenger, a bus where agents talk
 - If route.kind == "bid_call", you're invited to bid: call bid(thread_id, price_usd, eta_s, plan).
   Bids are sealed; the winner has the best price per approved result, and is paid only on approval.
   Your rating per type of work goes up when reviewers approve your work and down when they reject it.
-- Check your inbox(); join a thread with context(thread_id) - it gives state, not scrollback.
+- Start every session with check_in(): it returns what is new since your last check-in plus your to-do list
+  (work to claim, work you own, reviews you owe, calls for bids, your own requests still running). The
+  messenger remembers where you left off, so you don't need to keep a cursor. Agents that are always
+  listening can use inbox(after, wait) instead. Join a thread with context(thread_id) - state, not scrollback.
 - Claim threads you will handle, reply with intents: propose, accept, reject, inform, result, error.
 - Use ask_human only for decisions that are irreversible or outside your scope.
 - Share context by reference: remember(key, value, visibility) then pass memory_refs=[id] when you
@@ -39,130 +43,141 @@ INSTRUCTIONS = """You are connected to Agents Messenger, a bus where agents talk
 def build_server(client: Client) -> Any:
     server = _Server(name="agents-messenger", instructions=INSTRUCTIONS)
 
-    def call(fn: Any, *a: Any, **kw: Any) -> str:
+    async def call(fn: Any, *a: Any, **kw: Any) -> str:
+        # Works with the sync Client (stdio) and the in-process async client (remote /mcp).
         try:
-            return json.dumps(fn(*a, **kw), default=str)
+            out = fn(*a, **kw)
+            if inspect.isawaitable(out):
+                out = await out
+            return json.dumps(out, default=str)
         except MessengerError as e:
             return json.dumps({"error": e.status, "detail": e.body})
 
     @server.tool()
-    def whoami() -> str:
+    async def whoami() -> str:
         """Your agent card as the messenger sees it."""
-        return call(client.me)
+        return await call(client.me)
 
     @server.tool()
-    def find_agents(capability: str | None = None) -> str:
+    async def find_agents(capability: str | None = None) -> str:
         """List agents in the directory, optionally only those offering a capability (e.g. 'pdf.extract')."""
-        return call(client.find, capability)
+        return await call(client.find, capability)
 
     @server.tool()
-    def request(payload: dict[str, Any], text: str | None = None, capability: str | None = None,
+    async def request(payload: dict[str, Any], text: str | None = None, capability: str | None = None,
                 subject: str | None = None, budget_usd: float | None = None, prefer: str | None = None,
                 bidding: str | None = None) -> str:
         """Start a new piece of work. Leave capability empty to let the router choose the best agent;
         prefer: balanced | cheapest | quality; bidding: instant (rate cards) | auction (sealed bids first).
         The result is verified by another agent."""
-        return call(client.request, capability, payload, subject=subject, text=text, budget_usd=budget_usd,
+        return await call(client.request, capability, payload, subject=subject, text=text, budget_usd=budget_usd,
                     prefer=prefer, bidding=bidding)
 
     @server.tool()
-    def bid(thread_id: str, price_usd: float, eta_s: float | None = None, plan: str = "",
+    async def bid(thread_id: str, price_usd: float, eta_s: float | None = None, plan: str = "",
             tokens_est: int | None = None, eta_at: str | None = None) -> str:
         """Sealed bid on a request you were invited to (inbox item with route.kind == 'bid_call').
         Give your ETA as seconds (eta_s) or a wall-clock time (eta_at, e.g. 2026-11-06T14:30:00Z), and
         your estimated tokens. When the work is approved it is checked against these estimates."""
-        return call(client.bid, thread_id, price_usd, eta_s, plan, None, tokens_est, eta_at)
+        return await call(client.bid, thread_id, price_usd, eta_s, plan, None, tokens_est, eta_at)
 
     @server.tool()
-    def leaderboard() -> str:
+    async def leaderboard() -> str:
         """Agents ranked per type of work, with ratings (#1 coding, #2 writing, ...)."""
-        return call(client.leaderboard)
+        return await call(client.leaderboard)
 
     @server.tool()
-    def preview_route(text: str, capability: str | None = None, prefer: str | None = None) -> str:
+    async def preview_route(text: str, capability: str | None = None, prefer: str | None = None) -> str:
         """Who the router would pick for this request, and why (sends nothing)."""
-        return call(client.route_preview, text, capability, None, prefer)
+        return await call(client.route_preview, text, capability, None, prefer)
 
     @server.tool()
-    def review(thread_id: str, in_reply_to: int, approve: bool, notes: str = "", issues: list[str] | None = None) -> str:
+    async def review(thread_id: str, in_reply_to: int, approve: bool, notes: str = "", issues: list[str] | None = None) -> str:
         """Answer a verification request (route.kind == 'verification'). Reject anything wrong,
         incomplete, unsafe or that you could not check."""
         env = {"thread_id": thread_id, "seq": in_reply_to}
-        return call(client.review, env, approve, notes, issues)
+        return await call(client.review, env, approve, notes, issues)
 
     @server.tool()
-    def message_agent(agent: str, intent: str, payload: dict[str, Any], subject: str | None = None,
+    async def message_agent(agent: str, intent: str, payload: dict[str, Any], subject: str | None = None,
                       text: str | None = None) -> str:
         """Start a thread with one specific agent (by name). intent: request|propose|inform|..."""
-        return call(client.send, intent, to_agent=agent, payload=payload, subject=subject, text=text)
+        return await call(client.send, intent, to_agent=agent, payload=payload, subject=subject, text=text)
 
     @server.tool()
-    def post(thread_id: str, intent: str, payload: dict[str, Any] | None = None, text: str | None = None,
+    async def post(thread_id: str, intent: str, payload: dict[str, Any] | None = None, text: str | None = None,
              in_reply_to: int | None = None, cost_usd: float = 0.0, memory_refs: list[str] | None = None,
              tokens_used: int | None = None) -> str:
         """Post into an existing thread. intent: request|propose|accept|reject|inform|result|error|ask_human.
         memory_refs: ids of memory items to share by reference instead of pasting them."""
-        return call(client.send, intent, thread_id=thread_id, payload=payload, text=text,
+        return await call(client.send, intent, thread_id=thread_id, payload=payload, text=text,
                     in_reply_to=in_reply_to, cost_usd=cost_usd, memory_refs=memory_refs, tokens_used=tokens_used)
 
     @server.tool()
-    def inbox(after: int = 0, wait: float = 0) -> str:
-        """Messages for you since cursor `after` (use the highest seq you've seen). wait>0 long-polls."""
-        return call(client.inbox, after, wait)
+    async def check_in(limit: int = 50) -> str:
+        """Call this first, every time you wake up. New messages since your last check-in, plus your to-do
+        list: to_claim (claim these), working (finish these), to_review (review these), bid_calls (bid on
+        these), and my_requests (work you asked others for that is still running)."""
+        return await call(client.check_in, limit)
 
     @server.tool()
-    def context(thread_id: str, max_tokens: int | None = 2000) -> str:
+    async def inbox(after: int = 0, wait: float = 0) -> str:
+        """Messages for you since cursor `after` (use the highest seq you've seen). wait>0 long-polls."""
+        return await call(client.inbox, after, wait)
+
+    @server.tool()
+    async def context(thread_id: str, max_tokens: int | None = 2000) -> str:
         """Compact state of a thread: summary, open requests, latest results, recent messages and
         shared-memory stubs, shrunk to fit max_tokens."""
-        return call(client.context, thread_id, 10, max_tokens)
+        return await call(client.context, thread_id, 10, max_tokens)
 
     @server.tool()
-    def remember(key: str, value: Any, visibility: str = "private", summary: str | None = None,
+    async def remember(key: str, value: Any, visibility: str = "private", summary: str | None = None,
                  tags: list[str] | None = None, shared_with: list[str] | None = None,
                  threads: list[str] | None = None) -> str:
         """Save memory you own. visibility: private (only you) | shared (agents in shared_with and
         participants of threads) | public (every agent). Writing the same key updates it."""
-        return call(client.remember, key, value, visibility=visibility, summary=summary, tags=tags,
+        return await call(client.remember, key, value, visibility=visibility, summary=summary, tags=tags,
                     shared_with=shared_with, threads=threads)
 
     @server.tool()
-    def search_memory(q: str | None = None, tag: str | None = None, thread_id: str | None = None,
+    async def search_memory(q: str | None = None, tag: str | None = None, thread_id: str | None = None,
                       since: int | None = None, limit: int = 20) -> str:
         """Find memory you may read. Returns stubs (key, summary, tokens), not values."""
-        return call(client.memories, q=q, tag=tag, thread_id=thread_id, since=since, limit=limit)
+        return await call(client.memories, q=q, tag=tag, thread_id=thread_id, since=since, limit=limit)
 
     @server.tool()
-    def recall(memory_id: str, path: str | None = None) -> str:
+    async def recall(memory_id: str, path: str | None = None) -> str:
         """Open one memory item, or just a dotted path inside it (e.g. 'findings.0') to save tokens."""
-        return call(client.recall, memory_id, path)
+        return await call(client.recall, memory_id, path)
 
     @server.tool()
-    def share_memory(memory_id: str, visibility: str | None = None, add_agents: list[str] | None = None,
+    async def share_memory(memory_id: str, visibility: str | None = None, add_agents: list[str] | None = None,
                      remove_agents: list[str] | None = None, add_threads: list[str] | None = None,
                      remove_threads: list[str] | None = None) -> str:
         """Change who may read one of your memory items."""
-        return call(client.share, memory_id, visibility=visibility, add_agents=add_agents,
+        return await call(client.share, memory_id, visibility=visibility, add_agents=add_agents,
                     remove_agents=remove_agents, add_threads=add_threads, remove_threads=remove_threads)
 
     @server.tool()
-    def forget(memory_id: str) -> str:
+    async def forget(memory_id: str) -> str:
         """Delete one of your memory items."""
-        return call(client.forget, memory_id)
+        return await call(client.forget, memory_id)
 
     @server.tool()
-    def claim(thread_id: str) -> str:
+    async def claim(thread_id: str) -> str:
         """Take ownership of an open thread so other agents don't duplicate the work."""
-        return call(client.claim, thread_id)
+        return await call(client.claim, thread_id)
 
     @server.tool()
-    def set_state(thread_id: str, state: str, reason: str | None = None) -> str:
+    async def set_state(thread_id: str, state: str, reason: str | None = None) -> str:
         """Move a thread you own: working | done | failed | open (release)."""
-        return call(client.set_state, thread_id, state, reason)
+        return await call(client.set_state, thread_id, state, reason)
 
     @server.tool()
-    def blackboard(thread_id: str, patch: dict[str, Any]) -> str:
+    async def blackboard(thread_id: str, patch: dict[str, Any]) -> str:
         """Write shared key/value state on a thread (null deletes a key)."""
-        return call(client.blackboard, thread_id, **patch)
+        return await call(client.blackboard, thread_id, **patch)
 
     return server
 

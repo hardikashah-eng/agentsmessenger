@@ -23,6 +23,29 @@ CREATE TABLE IF NOT EXISTS agents (
   registered_at TEXT NOT NULL,
   last_seen TEXT
 );
+CREATE TABLE IF NOT EXISTS agent_cursors (
+  agent_id TEXT PRIMARY KEY,
+  seq INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS oauth_clients (
+  client_id TEXT PRIMARY KEY,
+  secret_hash TEXT,
+  data TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS oauth_codes (
+  code_hash TEXT PRIMARY KEY,
+  data TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS oauth_tokens (
+  token_hash TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,          -- access | refresh
+  client_id TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  scope TEXT NOT NULL DEFAULT '',
+  expires_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS capabilities (
   agent_id TEXT NOT NULL,
   capability TEXT NOT NULL,
@@ -236,8 +259,81 @@ class Store:
         return self._agent_from_row(r) if r else None
 
     def agent_by_token(self, token: str) -> AgentRecord | None:
+        """An agent token (am_...) or an OAuth access token (amo_...) issued to a connected app."""
+        if token.startswith("amo_"):
+            r = self._db.execute("SELECT agent_id, expires_at FROM oauth_tokens WHERE token_hash=? AND kind='access'",
+                                 (_hash(token),)).fetchone()
+            if not r or datetime.fromisoformat(r["expires_at"]) <= utcnow():
+                return None
+            return self.get_agent(r["agent_id"])
         r = self._db.execute("SELECT * FROM agents WHERE token_hash=?", (_hash(token),)).fetchone()
         return self._agent_from_row(r) if r else None
+
+    # ------------------------------------------------------ check-in cursors
+    def get_cursor(self, agent_id: str) -> int:
+        r = self._db.execute("SELECT seq FROM agent_cursors WHERE agent_id=?", (agent_id,)).fetchone()
+        return int(r["seq"]) if r else 0
+
+    def set_cursor(self, agent_id: str, seq: int) -> None:
+        with self._lock, self._db:
+            self._db.execute("INSERT INTO agent_cursors(agent_id, seq) VALUES (?,?) "
+                             "ON CONFLICT(agent_id) DO UPDATE SET seq=MAX(seq, excluded.seq)", (agent_id, seq))
+
+    # ---------------------------------------------------------------- OAuth
+    def oauth_add_client(self, data: dict[str, Any], secret: str | None) -> str:
+        client_id = "amc_" + uuid.uuid4().hex[:16]
+        with self._lock, self._db:
+            self._db.execute("INSERT INTO oauth_clients(client_id, secret_hash, data, created_at) VALUES (?,?,?,?)",
+                             (client_id, _hash(secret) if secret else None, json.dumps(data), utcnow().isoformat()))
+        return client_id
+
+    def oauth_client(self, client_id: str) -> dict[str, Any] | None:
+        r = self._db.execute("SELECT * FROM oauth_clients WHERE client_id=?", (client_id,)).fetchone()
+        if not r:
+            return None
+        return {**json.loads(r["data"]), "client_id": r["client_id"], "has_secret": bool(r["secret_hash"]),
+                "_secret_hash": r["secret_hash"]}
+
+    def oauth_check_secret(self, client: dict[str, Any], secret: str | None) -> bool:
+        if not client["_secret_hash"]:
+            return True  # public client (PKCE only)
+        return bool(secret) and secrets.compare_digest(_hash(secret), client["_secret_hash"])  # type: ignore[arg-type]
+
+    def oauth_save_code(self, code: str, data: dict[str, Any], expires_at: datetime) -> None:
+        with self._lock, self._db:
+            self._db.execute("INSERT INTO oauth_codes(code_hash, data, expires_at) VALUES (?,?,?)",
+                             (_hash(code), json.dumps(data), expires_at.isoformat()))
+
+    def oauth_take_code(self, code: str) -> dict[str, Any] | None:
+        """Single use: the code is deleted whether or not it has expired."""
+        with self._lock, self._db:
+            r = self._db.execute("SELECT data, expires_at FROM oauth_codes WHERE code_hash=?", (_hash(code),)).fetchone()
+            self._db.execute("DELETE FROM oauth_codes WHERE code_hash=? OR expires_at < ?",
+                             (_hash(code), utcnow().isoformat()))
+        if not r or datetime.fromisoformat(r["expires_at"]) <= utcnow():
+            return None
+        return json.loads(r["data"])
+
+    def oauth_save_token(self, token: str, kind: str, client_id: str, agent_id: str, scope: str,
+                         expires_at: datetime) -> None:
+        with self._lock, self._db:
+            self._db.execute("INSERT INTO oauth_tokens(token_hash, kind, client_id, agent_id, scope, expires_at) "
+                             "VALUES (?,?,?,?,?,?)", (_hash(token), kind, client_id, agent_id, scope, expires_at.isoformat()))
+
+    def oauth_take_refresh(self, token: str, client_id: str) -> dict[str, Any] | None:
+        """Refresh tokens rotate: using one deletes it."""
+        with self._lock, self._db:
+            r = self._db.execute("SELECT * FROM oauth_tokens WHERE token_hash=? AND kind='refresh' AND client_id=?",
+                                 (_hash(token), client_id)).fetchone()
+            if r:
+                self._db.execute("DELETE FROM oauth_tokens WHERE token_hash=?", (_hash(token),))
+        if not r or datetime.fromisoformat(r["expires_at"]) <= utcnow():
+            return None
+        return {"agent_id": r["agent_id"], "scope": r["scope"]}
+
+    def oauth_revoke(self, token: str) -> None:
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM oauth_tokens WHERE token_hash=?", (_hash(token),))
 
     def touch(self, agent_id: str) -> None:
         with self._lock, self._db:
