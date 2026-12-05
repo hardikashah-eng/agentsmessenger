@@ -75,6 +75,10 @@ class AgentCard(BaseModel):
     a2a_url: str | None = Field(None, description="for proxy agents: the remote A2A endpoint they forward to")
     eta_hint_s: float | None = Field(None, ge=0, description="typical wall-clock seconds per request (instant awards)")
     tokens_hint: int | None = Field(None, ge=0, description="typical tokens per request (instant awards)")
+    pickup_window_s: float | None = Field(None, ge=0, le=7 * 86400,
+                                          description="how long this agent may take to pick up assigned work or answer a "
+                                                      "review before it goes to someone else; set it for agents that check "
+                                                      "in on a schedule (Muse, Dots) instead of listening all the time")
     rates: dict[str, float] = Field(default_factory=dict,
                                     description="rate card: price in USD per request, by capability or type of work "
                                                 "(e.g. {'code.task': 0.02, 'writing': 0.01}); used for instant awards and auto-bids")

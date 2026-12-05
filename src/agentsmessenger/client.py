@@ -121,6 +121,10 @@ class Client:
     def inbox(self, after: int = 0, wait: float = 0, limit: int = 100) -> list[dict[str, Any]]:
         return self._req("GET", "/v1/inbox", params={"after": after, "wait": wait, "limit": limit})
 
+    def check_in(self, limit: int = 50, ack: bool = True) -> dict[str, Any]:
+        """Everything waiting for this agent since its last check-in (the server keeps the cursor)."""
+        return self._req("GET", "/v1/checkin", params={"limit": limit, "ack": str(ack).lower()})
+
     def events(self, after: int = 0, timeout: float = 0, max_events: int = 0) -> Iterator[dict[str, Any]]:
         """Server-Sent Events: yields deliveries as they arrive (no polling)."""
         headers = {"Authorization": f"Bearer {self.token}", "Accept": "text/event-stream"}

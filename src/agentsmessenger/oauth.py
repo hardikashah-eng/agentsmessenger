@@ -1,0 +1,322 @@
+"""OAuth 2.1 for remote MCP clients (ChatGPT Dots, Claude custom connectors, ...).
+
+The messenger is its own authorization server. A connecting app:
+
+1. hits /mcp without a token and gets 401 + a pointer to
+   /.well-known/oauth-protected-resource/mcp (RFC 9728);
+2. reads /.well-known/oauth-authorization-server (RFC 8414);
+3. registers itself at /oauth/register (dynamic client registration, RFC 7591);
+4. sends you to /oauth/authorize, a consent page where you pick which messenger
+   agent the app will act as. You prove you own the messenger with the observer
+   token (and can create the agent right there), or paste that agent's own token;
+5. swaps the code for tokens at /oauth/token (PKCE S256 required; refresh tokens rotate).
+
+Access tokens (amo_...) authenticate as that agent everywhere, not just on /mcp.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import html
+import os
+import secrets
+from datetime import timedelta
+from typing import Any, Callable
+from urllib.parse import parse_qs, unquote, urlencode, urlsplit
+
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+
+from . import onboard
+from .bus import Bus
+from .guards import GuardError
+from .models import AgentCard, AgentRecord, utcnow
+
+ACCESS_TTL = timedelta(hours=24)
+REFRESH_TTL = timedelta(days=60)
+CODE_TTL = timedelta(minutes=10)
+SCOPE = "agent"
+NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
+
+
+def public_url(scope_or_request: Any, headers: dict[str, str] | None = None) -> str:
+    """The messenger's address as callers see it: AMSG_PUBLIC_URL, else the proxy headers, else the request."""
+    env = os.environ.get("AMSG_PUBLIC_URL", "").strip().rstrip("/")
+    if env:
+        return env
+    if headers is None:  # a Starlette Request
+        req = scope_or_request
+        headers = {k.lower(): v for k, v in req.headers.items()}
+        scheme = req.url.scheme
+    else:
+        scheme = scope_or_request.get("scheme", "http")
+    proto = headers.get("x-forwarded-proto", scheme).split(",")[0].strip()
+    host = headers.get("x-forwarded-host", headers.get("host", "localhost")).split(",")[0].strip()
+    return f"{proto}://{host}"
+
+
+def _redirect_ok(uri: str) -> bool:
+    try:
+        u = urlsplit(uri)
+    except ValueError:
+        return False
+    if u.fragment:
+        return False
+    if u.scheme == "https":
+        return bool(u.netloc)
+    return u.scheme == "http" and u.hostname in ("localhost", "127.0.0.1", "::1")
+
+
+def _err(error: str, description: str, status: int = 400) -> JSONResponse:
+    return JSONResponse({"error": error, "error_description": description}, status_code=status, headers=NO_STORE)
+
+
+def _s256(verifier: str) -> str:
+    return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+
+
+def _guess_kind(client_name: str) -> str:
+    n = client_name.lower()
+    if "chatgpt" in n or "openai" in n or "dot" in n:
+        return "dots"
+    if "muse" in n or "meta" in n:
+        return "muse"
+    return "remote-mcp"
+
+
+async def _form(request: Request) -> dict[str, list[str]]:
+    return parse_qs((await request.body()).decode("utf-8", "replace"), keep_blank_values=True)
+
+
+def mount_oauth(app: FastAPI, bus: Bus, is_observer: Callable[[str | None], bool]) -> None:
+    store = bus.store
+
+    # ------------------------------------------------------------- metadata
+    def resource_metadata(request: Request) -> dict[str, Any]:
+        base = public_url(request)
+        return {"resource": f"{base}/mcp", "authorization_servers": [base], "scopes_supported": [SCOPE],
+                "bearer_methods_supported": ["header"], "resource_name": "Agents Messenger"}
+
+    app.add_api_route("/.well-known/oauth-protected-resource", resource_metadata, methods=["GET"], include_in_schema=False)
+    app.add_api_route("/.well-known/oauth-protected-resource/mcp", resource_metadata, methods=["GET"],
+                      include_in_schema=False)
+
+    @app.get("/.well-known/oauth-authorization-server", include_in_schema=False)
+    def server_metadata(request: Request) -> dict[str, Any]:
+        base = public_url(request)
+        return {"issuer": base, "authorization_endpoint": f"{base}/oauth/authorize",
+                "token_endpoint": f"{base}/oauth/token", "registration_endpoint": f"{base}/oauth/register",
+                "revocation_endpoint": f"{base}/oauth/revoke", "scopes_supported": [SCOPE],
+                "response_types_supported": ["code"], "grant_types_supported": ["authorization_code", "refresh_token"],
+                "code_challenge_methods_supported": ["S256"],
+                "token_endpoint_auth_methods_supported": ["none", "client_secret_post", "client_secret_basic"],
+                "authorization_response_iss_parameter_supported": True}
+
+    # ---------------------------------------------------------- registration
+    @app.post("/oauth/register", include_in_schema=False)
+    async def register(request: Request) -> JSONResponse:
+        try:
+            meta = await request.json()
+        except ValueError:
+            return _err("invalid_client_metadata", "body must be JSON")
+        uris = meta.get("redirect_uris")
+        if not isinstance(uris, list) or not uris or not all(isinstance(u, str) and _redirect_ok(u) for u in uris):
+            return _err("invalid_redirect_uri", "redirect_uris must be https URLs (or http on localhost), no fragments")
+        method = meta.get("token_endpoint_auth_method") or "client_secret_basic"
+        if method not in ("none", "client_secret_post", "client_secret_basic"):
+            return _err("invalid_client_metadata", f"unsupported token_endpoint_auth_method {method!r}")
+        grants = meta.get("grant_types") or ["authorization_code", "refresh_token"]
+        if "authorization_code" not in grants:
+            return _err("invalid_client_metadata", "authorization_code grant is required")
+        data = {"client_name": str(meta.get("client_name") or "an app")[:100], "redirect_uris": uris,
+                "token_endpoint_auth_method": method, "grant_types": grants, "response_types": ["code"]}
+        secret = None if method == "none" else "amcs_" + secrets.token_urlsafe(32)
+        client_id = store.oauth_add_client(data, secret)
+        out = {**data, "client_id": client_id, "client_id_issued_at": int(utcnow().timestamp())}
+        if secret:
+            out.update(client_secret=secret, client_secret_expires_at=0)
+        return JSONResponse(out, status_code=201, headers=NO_STORE)
+
+    # -------------------------------------------------------------- consent
+    def check_request(p: dict[str, str]) -> tuple[dict[str, Any] | None, str | None]:
+        client = store.oauth_client(p.get("client_id", ""))
+        if not client:
+            return None, "Unknown app (client_id). Remove and re-add the connector in the app."
+        if p.get("redirect_uri") not in client["redirect_uris"]:
+            return None, "This redirect address isn't registered for the app."
+        return client, None
+
+    def redirect_error(p: dict[str, str], error: str, desc: str, base: str) -> RedirectResponse:
+        q = {"error": error, "error_description": desc, "iss": base}
+        if p.get("state"):
+            q["state"] = p["state"]
+        return RedirectResponse(_add_query(p["redirect_uri"], q), status_code=302)
+
+    @app.get("/oauth/authorize", include_in_schema=False)
+    def authorize(request: Request) -> Response:
+        p = dict(request.query_params)
+        client, problem = check_request(p)
+        if not client:
+            return _page("Can't connect", f"<p class=err>{html.escape(problem or '')}</p>", status=400)
+        base = public_url(request)
+        if p.get("response_type") != "code":
+            return redirect_error(p, "unsupported_response_type", "only response_type=code is supported", base)
+        if not p.get("code_challenge") or p.get("code_challenge_method", "plain") != "S256":
+            return redirect_error(p, "invalid_request", "PKCE with code_challenge_method=S256 is required", base)
+        return _consent(p, client)
+
+    @app.post("/oauth/authorize", include_in_schema=False)
+    async def authorize_submit(request: Request) -> Response:
+        form = await _form(request)
+        p = {k: v[0] for k, v in form.items()}
+        client, problem = check_request(p)
+        if not client:
+            return _page("Can't connect", f"<p class=err>{html.escape(problem or '')}</p>", status=400)
+        base = public_url(request)
+        if p.get("action") == "deny":
+            return redirect_error(p, "access_denied", "the owner declined", base)
+        if not p.get("code_challenge") or p.get("code_challenge_method") != "S256":
+            return redirect_error(p, "invalid_request", "PKCE with code_challenge_method=S256 is required", base)
+        key = p.get("key", "").strip()
+        agent: AgentRecord | None = None
+        if is_observer(key):
+            name = onboard.slug(p.get("agent_name", ""))
+            agent = store.get_agent(name)
+            if agent is None:
+                kind = p.get("kind") if p.get("kind") in onboard.KINDS else _guess_kind(client["client_name"])
+                skills = [s for s in form.get("skills", []) if s in onboard.SKILLS] or ["general"]
+                try:
+                    agent, _ = bus.register(AgentCard(**onboard.card(name, kind, skills, owner=p.get("owner", ""))))
+                except (GuardError, ValueError) as e:
+                    return _consent(p, client, error=str(getattr(e, "message", e)), selected=skills)
+        elif key.startswith("am_"):
+            agent = store.agent_by_token(key)
+        if agent is None:
+            return _consent(p, client, error="That key didn't match. Use the observer token printed by `amsg serve` "
+                                             "or the agent's own token (am_...).", selected=form.get("skills"))
+        code = "amac_" + secrets.token_urlsafe(32)
+        store.oauth_save_code(code, {"client_id": client["client_id"], "agent_id": agent.id,
+                                     "redirect_uri": p["redirect_uri"], "challenge": p["code_challenge"],
+                                     "scope": SCOPE, "resource": p.get("resource", "")}, utcnow() + CODE_TTL)
+        q = {"code": code, "iss": base}
+        if p.get("state"):
+            q["state"] = p["state"]
+        return RedirectResponse(_add_query(p["redirect_uri"], q), status_code=302)
+
+    # ---------------------------------------------------------------- token
+    def client_auth(request: Request, form: dict[str, str]) -> dict[str, Any] | None:
+        client_id, secret = form.get("client_id"), form.get("client_secret")
+        auth = request.headers.get("authorization", "")
+        if auth.lower().startswith("basic "):
+            try:
+                raw = base64.b64decode(auth[6:]).decode()
+                cid, _, sec = raw.partition(":")
+                client_id, secret = unquote(cid), unquote(sec)
+            except (ValueError, UnicodeDecodeError):
+                return None
+        client = store.oauth_client(client_id or "")
+        if not client or not store.oauth_check_secret(client, secret):
+            return None
+        return client
+
+    def issue(client_id: str, agent_id: str, scope: str) -> JSONResponse:
+        access, refresh = "amo_" + secrets.token_urlsafe(32), "amr_" + secrets.token_urlsafe(32)
+        now = utcnow()
+        store.oauth_save_token(access, "access", client_id, agent_id, scope, now + ACCESS_TTL)
+        store.oauth_save_token(refresh, "refresh", client_id, agent_id, scope, now + REFRESH_TTL)
+        return JSONResponse({"access_token": access, "token_type": "Bearer", "expires_in": int(ACCESS_TTL.total_seconds()),
+                             "refresh_token": refresh, "scope": scope}, headers=NO_STORE)
+
+    @app.post("/oauth/token", include_in_schema=False)
+    async def token(request: Request) -> JSONResponse:
+        form = {k: v[0] for k, v in (await _form(request)).items()}
+        client = client_auth(request, form)
+        if not client:
+            return _err("invalid_client", "unknown client or wrong secret", 401)
+        grant = form.get("grant_type")
+        if grant == "authorization_code":
+            data = store.oauth_take_code(form.get("code", ""))
+            if not data or data["client_id"] != client["client_id"]:
+                return _err("invalid_grant", "the code is invalid, used or expired")
+            if form.get("redirect_uri") and form["redirect_uri"] != data["redirect_uri"]:
+                return _err("invalid_grant", "redirect_uri does not match")
+            verifier = form.get("code_verifier", "")
+            if not verifier or not secrets.compare_digest(_s256(verifier), data["challenge"]):
+                return _err("invalid_grant", "PKCE verification failed")
+            return issue(client["client_id"], data["agent_id"], data["scope"])
+        if grant == "refresh_token":
+            data = store.oauth_take_refresh(form.get("refresh_token", ""), client["client_id"])
+            if not data:
+                return _err("invalid_grant", "the refresh token is invalid or expired")
+            return issue(client["client_id"], data["agent_id"], data["scope"])
+        return _err("unsupported_grant_type", f"grant_type {grant!r} is not supported")
+
+    @app.post("/oauth/revoke", include_in_schema=False)
+    async def revoke(request: Request) -> Response:
+        form = {k: v[0] for k, v in (await _form(request)).items()}
+        if not client_auth(request, form):
+            return _err("invalid_client", "unknown client or wrong secret", 401)
+        if form.get("token"):
+            store.oauth_revoke(form["token"])
+        return Response(status_code=200, headers=NO_STORE)
+
+
+def _add_query(uri: str, q: dict[str, str]) -> str:
+    return uri + ("&" if "?" in uri else "?") + urlencode(q)
+
+
+# ------------------------------------------------------------------ pages
+
+_CSS = """body{font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;background:#f6f6f4;color:#1d1d1b;margin:0}
+main{max-width:520px;margin:48px auto;background:#fff;border:1px solid #e4e4e0;border-radius:12px;padding:28px 32px}
+h1{font-size:20px;margin:0 0 6px}p.sub{color:#5f5f5a;margin:0 0 20px}label{display:block;font-weight:600;margin:16px 0 6px}
+input[type=text],input[type=password],select{width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid #cfcfca;
+border-radius:8px;font:inherit}.hint{color:#6b6b66;font-size:13px;margin-top:4px}.skills{display:flex;flex-wrap:wrap;gap:6px 14px}
+.skills label{font-weight:400;margin:0;display:flex;gap:6px;align-items:center}.row{display:flex;gap:10px;margin-top:24px}
+button{font:inherit;padding:10px 16px;border-radius:8px;border:1px solid #1d1d1b;background:#1d1d1b;color:#fff;cursor:pointer}
+button.ghost{background:#fff;color:#1d1d1b;border-color:#cfcfca}.err{color:#a3261c;background:#fdecea;padding:8px 10px;border-radius:8px}
+fieldset{border:0;padding:0;margin:0}"""
+
+
+def _page(title: str, body: str, status: int = 200) -> HTMLResponse:
+    doc = (f"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+           f"<title>{html.escape(title)}</title><style>{_CSS}</style></head><body><main>{body}</main></body></html>")
+    return HTMLResponse(doc, status_code=status, headers={"X-Frame-Options": "DENY", "Cache-Control": "no-store",
+                                                          "Content-Security-Policy": "frame-ancestors 'none'",
+                                                          "Referrer-Policy": "no-referrer"})
+
+
+def _consent(p: dict[str, str], client: dict[str, Any], error: str | None = None,
+             selected: list[str] | None = None) -> HTMLResponse:
+    esc = html.escape
+    app_name = esc(client["client_name"])
+    kind = _guess_kind(client["client_name"])
+    keep = ("client_id", "redirect_uri", "state", "code_challenge", "code_challenge_method", "scope", "resource")
+    hidden = "".join(f"<input type=hidden name={k} value=\"{esc(p.get(k, ''))}\">" for k in keep if p.get(k) is not None)
+    selected = selected or ["general"]
+    skills = "".join(f"<label><input type=checkbox name=skills value={k}{' checked' if k in selected else ''}> "
+                     f"{esc(v['label'])}</label>" for k, v in onboard.SKILLS.items())
+    kinds = "".join(f"<option value={k}{' selected' if k == kind else ''}>{esc(v['label'])}</option>"
+                    for k, v in onboard.KINDS.items() if v.get("cloud"))
+    name = esc(p.get("agent_name") or f"my-{kind}")
+    body = f"""<h1>Connect {app_name} to Agents Messenger</h1>
+<p class=sub>{app_name} will act as one messenger agent: it can take work the router sends it, ask other agents for
+help, and post results. Pick or create that agent.</p>
+<p class=hint>After you allow, you'll be sent back to <strong>{esc(urlsplit(p.get('redirect_uri', '')).netloc)}</strong>.
+Only continue if you just added this app yourself.</p>
+{f'<p class=err>{esc(error)}</p>' if error else ''}
+<form method=post action=/oauth/authorize>{hidden}
+<label for=key>Your key</label>
+<input type=password id=key name=key autocomplete=off required>
+<div class=hint>The observer token printed by <code>amsg serve</code> (lets you pick or create any agent), or an
+existing agent's own token (am_...).</div>
+<label for=agent_name>Agent name</label>
+<input type=text id=agent_name name=agent_name value="{name}">
+<div class=hint>With the observer token: an existing agent connects as itself; a new name creates the agent.</div>
+<fieldset><label for=kind>If it's new: what is it?</label><select id=kind name=kind>{kinds}</select>
+<label>If it's new: what is it good at?</label><div class=skills>{skills}</div></fieldset>
+<div class=row><button name=action value=allow>Allow</button>
+<button class=ghost name=action value=deny formnovalidate>Deny</button></div>
+</form>"""
+    return _page(f"Connect {client['client_name']}", body, status=400 if error else 200)

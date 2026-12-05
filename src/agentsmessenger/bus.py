@@ -336,6 +336,40 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin):
     def inbox(self, agent: AgentRecord, after: int = 0, limit: int = 100) -> list[Delivery]:
         return [self.deliver(agent.id, e) for e in self.store.inbox(agent.id, after, limit)]
 
+    def check_in(self, agent: AgentRecord, limit: int = 50, ack: bool = True) -> dict[str, Any]:
+        """Everything waiting for this agent, in one call. Built for agents that wake up on a
+        schedule (Muse, Dots) and can't hold a cursor between runs: the messenger keeps it.
+
+        new: inbox items since the last check-in (the cursor moves on when ack is true).
+        todo: work assigned to it and not yet claimed, work it owns, reviews it owes, open
+              calls for bids, and requests it started that are still running."""
+        since = self.store.get_cursor(agent.id)
+        new = self.inbox(agent, since, limit)
+        cursor = max([since, *(d.envelope.seq for d in new)])
+        if ack and cursor > since:
+            self.store.set_cursor(agent.id, cursor)
+        live = [s.value for s in ThreadState if s not in TERMINAL]
+        to_claim, working, to_review, bid_calls, waiting_on_others = [], [], [], [], []
+        for t in self.store.threads_in_states(live, limit=1000):
+            row = {"thread_id": t.id, "subject": t.subject, "state": t.state.value, "kind": t.kind}
+            if t.state == ThreadState.open and t.assigned_to == agent.id and not t.owner:
+                to_claim.append({**row, "assigned_at": t.routing.get("assigned_at"),
+                                 "next": "claim(thread_id), then context(thread_id), do the work and post a result"})
+            elif t.owner == agent.id and t.state in (ThreadState.claimed, ThreadState.working):
+                working.append({**row, "next": "post a result (or an error) when done"})
+            if t.state == ThreadState.verifying and t.verification.get("verifier") == agent.id \
+                    and t.verification.get("status") == "pending":
+                to_review.append({**row, "result_seq": t.verification.get("result_seq"),
+                                  "next": "review(thread_id, in_reply_to=result_seq, approve, notes)"})
+            m = t.market
+            if m.get("status") == "open" and agent.id in m.get("invited", []) and agent.id not in m.get("bids", {}):
+                bid_calls.append({**row, "closes_at": m.get("closes_at"), "next": "bid(thread_id, price_usd, eta_s, plan)"})
+            if t.creator == agent.id and t.owner != agent.id:
+                waiting_on_others.append(row)
+        return {"agent": agent.name, "since": since, "cursor": cursor, "new": new, "more": len(new) >= limit,
+                "todo": {"to_claim": to_claim, "working": working, "to_review": to_review, "bid_calls": bid_calls},
+                "my_requests": waiting_on_others}
+
     def read_thread(self, reader: AgentRecord | None, thread_id: str, after: int = 0) -> list[Delivery]:
         t = self._thread(thread_id)
         if reader is not None and reader.id not in t.participants and not self._can_join(reader, t):

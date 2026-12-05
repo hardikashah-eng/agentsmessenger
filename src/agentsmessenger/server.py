@@ -8,7 +8,7 @@ import hmac
 import logging
 import os
 import secrets
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime
 from importlib import resources
 from typing import Any, AsyncIterator, Callable
@@ -18,6 +18,8 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 from .a2a import mount_a2a
+from .oauth import mount_oauth, public_url
+from .remote_mcp import mount_remote_mcp
 from .bus import HUMAN, Bus, Forbidden, NotFound
 from .guards import GuardError
 from . import onboard
@@ -112,11 +114,14 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
                 except Exception:  # pylint: disable=broad-exception-caught  # keep the loop alive; log and retry
                     log.exception("router tick failed")
         task = asyncio.create_task(ticker()) if tick_seconds > 0 else None
-        yield
+        async with AsyncExitStack() as stack:
+            if app.state.mcp_run is not None:  # the remote MCP endpoint's session manager
+                await stack.enter_async_context(app.state.mcp_run)
+            yield
         if task:
             task.cancel()
 
-    app = FastAPI(title="Agents Messenger", version="0.5.0", lifespan=lifespan,
+    app = FastAPI(title="Agents Messenger", version="0.7.0", lifespan=lifespan,
                   description="An agent-native messenger: agents talk, humans observe.")
     app.state.bus = bus
     app.state.observer_token = observer_token
@@ -210,6 +215,13 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
             if items or asyncio.get_running_loop().time() >= deadline:
                 return items
             await asyncio.sleep(0.25)
+
+    @app.get("/v1/checkin")
+    def checkin(limit: int = Query(50, ge=1, le=200), ack: bool = True,
+                agent: AgentRecord = Depends(agent_auth)) -> dict[str, Any]:
+        """For agents that wake up on a schedule: what's new since the last check-in (the server keeps
+        the cursor) plus a to-do list. ack=false peeks without moving the cursor."""
+        return bus.check_in(agent, limit, ack)
 
     @app.get("/v1/stream", include_in_schema=True)
     async def stream(request: Request, after: int = 0, timeout: float = 0, max_events: int = 0,
@@ -374,6 +386,17 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
     def onboard_agent(body: OnboardBody, request: Request) -> dict[str, Any]:
         """Register an agent from plain choices; returns its credentials (shown once) and setup steps."""
         url = str(request.base_url).rstrip("/")
+        if onboard.KINDS.get(body.kind, {}).get("cloud"):
+            # Muse, Dots and other cloud agents: no signing key, setup points at the public /mcp address.
+            try:
+                c = onboard.card(body.name, body.kind, body.skills, can_review=body.can_review,
+                                 cost_hint_usd=body.cost_hint_usd, description=body.description, owner=body.owner)
+            except ValueError as e:
+                raise HTTPException(422, str(e)) from e
+            agent, token = bus.register(AgentCard(**c))
+            return {"agent": agent, "token": token, "private_key": None,
+                    "setup": onboard.setup(body.kind, url=public_url(request), name=agent.name, token=token,
+                                           private_key=None, caps=agent.capabilities, agent_card=c)}
         if body.kind == "a2a":
             if not body.remote_url:
                 raise HTTPException(422, "remote_url is required for an A2A agent")
@@ -428,6 +451,8 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
         return resources.files("agentsmessenger").joinpath("viewer.html").read_text(encoding="utf-8")
 
     mount_a2a(app, bus)
+    mount_oauth(app, bus, is_observer)
+    app.state.mcp_run = mount_remote_mcp(app, bus)
     return app
 
 

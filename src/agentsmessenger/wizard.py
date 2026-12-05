@@ -14,7 +14,8 @@ from .onboard import KINDS, SKILLS, apply, card, setup, slug
 from .signing import generate_keypair
 
 DEFAULT_SKILLS = {"claude-code": ["coding"], "codex": ["coding"], "claude-desktop": ["writing", "research"],
-                  "claude-bot": ["general"], "openai-bot": ["general"]}
+                  "claude-bot": ["general"], "openai-bot": ["general"], "muse": ["research", "writing"],
+                  "dots": ["research", "writing"], "remote-mcp": ["general"]}
 
 
 def _choose(prompt: str, options: dict[str, dict[str, Any]], ask: Callable[[str], str]) -> str:
@@ -64,12 +65,13 @@ def run_add(a: argparse.Namespace, ask: Callable[[str], str] = input) -> int:  #
                          else DEFAULT_SKILLS[kind])
     review = a.review
     if review is None:
-        default = KINDS[kind]["always_on"]
+        default = KINDS[kind].get("reviews", KINDS[kind]["always_on"])
         review = _yes("Can it check other agents' work? (every result is checked by a different agent)", default, ask) \
             if interactive else default
     token = a.observer_token or getpass.getpass("Observer token (printed by `amsg serve`): ")
 
-    priv, pub = generate_keypair()
+    cloud = bool(KINDS[kind].get("cloud"))
+    priv, pub = (None, None) if cloud else generate_keypair()
     c = card(name, kind, skills, can_review=review, cost_hint_usd=a.cost, public_key=pub)
     client = Client(a.url, token)
     try:
@@ -83,12 +85,19 @@ def run_add(a: argparse.Namespace, ask: Callable[[str], str] = input) -> int:  #
         print(f"\nCould not reach the messenger at {a.url}: {e}. Is `amsg serve` running?", file=sys.stderr)
         return 1
 
-    plan = setup(kind, url=a.url, name=name, token=out["token"], private_key=priv, caps=c["capabilities"], agent_card=c)
-    print(f"\n✓ {name} joined. It offers: {', '.join(c['capabilities'])}. Its messages are signed.")
+    url = (a.public_url or a.url).rstrip("/") if cloud else a.url
+    plan = setup(kind, url=url, name=name, token=out["token"], private_key=priv, caps=c["capabilities"], agent_card=c)
+    print(f"\n✓ {name} joined. It offers: {', '.join(c['capabilities'])}." +
+          (" It checks in on a schedule, so the router holds work for it for up to an hour." if cloud
+           else " Its messages are signed."))
     print("  The router sends it matching work" + (" and asks it to check others' results." if review else "."))
     print(f"\n{plan['title']}:")
     for step in plan["steps"]:
         print(f"  - {step}")
+    if cloud:
+        print(f"\nIts token (shown once; keep it secret): {out['token']}")
+        print(f"\n{'Prompt for Muse' if kind == 'muse' else 'Standing instruction for the agent'}:\n\n{plan['snippet']}\n")
+        return 0
     _finish(plan, kind, a, interactive, ask)
     return 0
 

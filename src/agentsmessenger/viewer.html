@@ -281,7 +281,7 @@ $("addbtn").addEventListener("click", async () => {
   const cost = el("input", { id: "ac", type: "number", step: "0.001", min: "0", placeholder: "Typical cost per request, USD (optional)", "aria-label": "Cost" });
   const remote = el("input", { id: "au", placeholder: "Remote agent URL", "aria-label": "Remote URL", hidden: "" });
   const out = el("div");
-  const syncKind = () => { review.checked = options.kinds[kind.value].always_on; remote.hidden = kind.value !== "a2a"; skills.hidden = kind.value === "a2a"; };
+  const syncKind = () => { const k = options.kinds[kind.value]; review.checked = "reviews" in k ? k.reviews : k.always_on; remote.hidden = kind.value !== "a2a"; skills.hidden = kind.value === "a2a"; };
   kind.addEventListener("change", syncKind); syncKind();
   box.append(el("form", { class: "stack", style: "margin-top:8px", onsubmit: async (ev) => {
     ev.preventDefault();
@@ -304,6 +304,10 @@ function showSetup(out, res) {
   for (const step of s.steps || []) out.append(el("div", { class: "muted" }, "• " + step));
   if (s.command) out.append(copyBlock(s.command));
   if (s.snippet) out.append(copyBlock(s.snippet));
+  if (s.mcp_url) {
+    out.append(el("div", { class: "muted" }, "MCP server address:"), copyBlock(s.mcp_url));
+    if (res.token) out.append(el("div", { class: "muted" }, "Agent token (for Muse's credential prompt or an Authorization: Bearer header; not needed for OAuth):"), copyBlock(res.token));
+  }
   if (s.file) out.append(el("div", { class: "muted" }, "Save as " + s.file.path + ", then run it with these set:"), copyBlock(s.env), copyBlock(s.file.content));
   out.append(el("div", { class: "muted", style: "font-size:12px" }, "Tip: `amsg add` on your computer does this and writes the config files for you."));
 }

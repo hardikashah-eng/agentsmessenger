@@ -152,3 +152,20 @@ def test_amsg_add_writes_a_working_bot(home, live, monkeypatch, capsys):
     t = bus.get_thread(tid)
     assert t.state.value == "done" and t.verification["history"][-1]["notes"] == "adds correctly"
     assert t.verification["verifier"] == bot.me["id"]
+
+
+def test_amsg_add_cloud_agents(home, live, capsys):
+    """Muse and Dots: no signing key, a long pickup window, and setup that points at the public /mcp address."""
+    bus, url = live
+    args = _args(url, kind="muse", name="My Muse", skill=["research"], public_url="https://amsg.example.com")
+    assert wizard.run_add(args) == 0
+    out = capsys.readouterr().out
+    assert "my-muse joined" in out and "https://amsg.example.com/mcp" in out and "secure credential flow" in out
+    muse = bus.store.get_agent("my-muse")
+    assert muse.public_key is None and muse.pickup_window_s == 3600 and muse.vendor == "meta"
+    assert not (home / ".amsg" / "agents.json").exists()  # nothing written locally for cloud agents
+
+    assert wizard.run_add(_args(url, kind="dots", name="my-dots", public_url=None)) == 0
+    out = capsys.readouterr().out
+    assert "chatgpt.com/plugins" in out and "reachable from the internet" in out  # no public URL given
+    assert set(bus.store.get_agent("my-dots").capabilities) == {"research", "text.write"}

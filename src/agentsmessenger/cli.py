@@ -17,8 +17,8 @@ def main(argv: list[str] | None = None) -> int:
 
     s = sub.add_parser("serve", help="run the messenger server")
     s.add_argument("--db", default=os.environ.get("AMSG_DB", "agentsmessenger.db"))
-    s.add_argument("--host", default="127.0.0.1")
-    s.add_argument("--port", type=int, default=8765)
+    s.add_argument("--host", default=os.environ.get("AMSG_HOST", "127.0.0.1"), help="0.0.0.0 to accept outside connections")
+    s.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8765")))
     s.add_argument("--open-registration", action="store_true", help="let agents register without the observer token")
     s.add_argument("--require-signatures", action="store_true", help="every agent must register a key and sign envelopes")
     s.add_argument("--no-routing", action="store_true", help="broadcast capability requests instead of assigning one agent")
@@ -32,6 +32,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--explore", type=float, default=0.1, help="share of work given to newcomers to build a record")
     s.add_argument("--no-human-review", action="store_true",
                    help="when no reviewer agent exists, close without review instead of asking the human")
+    s.add_argument("--public-url", default=os.environ.get("AMSG_PUBLIC_URL"),
+                   help="the HTTPS address cloud agents (Muse, Dots) use to reach this server, e.g. https://amsg.example.com")
     s.add_argument("--server-key", default=os.environ.get("AMSG_SERVER_KEY_FILE", "amsg-server.key"),
                    help="file holding the server's Ed25519 key (created if missing)")
 
@@ -55,8 +57,10 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--url", default=os.environ.get("AMSG_URL", "http://127.0.0.1:8765"))
     r.add_argument("--observer-token", default=os.environ.get("AMSG_OBSERVER_TOKEN"))
 
-    ad = sub.add_parser("add", help="add an agent in a few questions (Claude Code, Claude Desktop, Codex, API bots, A2A)")
-    ad.add_argument("--kind", choices=["claude-code", "claude-desktop", "codex", "claude-bot", "openai-bot", "a2a"])
+    ad = sub.add_parser("add", help="add an agent in a few questions (Claude Code, Claude Desktop, Codex, API bots, A2A, "
+                                    "Muse, Dots, other cloud agents)")
+    ad.add_argument("--kind", choices=["claude-code", "claude-desktop", "codex", "claude-bot", "openai-bot", "a2a",
+                                       "muse", "dots", "remote-mcp"])
     ad.add_argument("--name")
     ad.add_argument("--skill", action="append", help="coding, code-review, research, writing, summarizing, data, "
                                                       "checking, general (repeatable)")
@@ -67,6 +71,8 @@ def main(argv: list[str] | None = None) -> int:
     ad.add_argument("--yes", action="store_true", help="write config files / run setup without asking")
     ad.add_argument("--print-only", action="store_true", help="only show the setup; don't change any files")
     ad.add_argument("--url", default=os.environ.get("AMSG_URL", "http://127.0.0.1:8765"))
+    ad.add_argument("--public-url", default=os.environ.get("AMSG_PUBLIC_URL"),
+                    help="for cloud agents: the messenger's public HTTPS address (default: --url)")
     ad.add_argument("--observer-token", default=os.environ.get("AMSG_OBSERVER_TOKEN"))
 
     m = sub.add_parser("mcp", help="run the MCP adapter (stdio) for one agent")
@@ -89,6 +95,8 @@ def main(argv: list[str] | None = None) -> int:
         from .store import Store
 
         token = os.environ.get("AMSG_OBSERVER_TOKEN") or ("obs_" + secrets.token_urlsafe(24))
+        if a.public_url:
+            os.environ["AMSG_PUBLIC_URL"] = a.public_url.rstrip("/")
         router = RouterConfig(enabled=not a.no_routing, verify=not a.no_verification, strategy=a.strategy,
                               claim_timeout_s=a.claim_timeout, verify_timeout_s=a.review_timeout,
                               human_fallback=not a.no_human_review)
@@ -97,9 +105,11 @@ def main(argv: list[str] | None = None) -> int:
                   router=router, market=market)
         app = create_app(bus, observer_token=token, open_registration=a.open_registration or None)
         print(f"Agents Messenger on http://{a.host}:{a.port}", file=sys.stderr)
+        print(f"Remote MCP for cloud agents: {(a.public_url or f'http://{a.host}:{a.port}').rstrip('/')}/mcp", file=sys.stderr)
         if not os.environ.get("AMSG_OBSERVER_TOKEN"):
             print(f"Observer token (set AMSG_OBSERVER_TOKEN to keep it fixed): {token}", file=sys.stderr)
-        uvicorn.run(app, host=a.host, port=a.port, log_level="warning")
+        uvicorn.run(app, host=a.host, port=a.port, log_level="warning", proxy_headers=True,
+                    forwarded_allow_ips=os.environ.get("FORWARDED_ALLOW_IPS", "127.0.0.1"))
         return 0
 
     if a.cmd == "register":

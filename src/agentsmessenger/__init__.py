@@ -10,4 +10,4 @@ __all__ = [
     "AgentCard", "Bus", "Client", "Envelope", "EnvelopeIn", "GuardConfig",
     "Intent", "MessengerError", "Store", "Thread", "ThreadState",
 ]
-__version__ = "0.5.0"
+__version__ = "0.7.0"
