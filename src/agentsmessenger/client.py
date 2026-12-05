@@ -130,7 +130,7 @@ class Client:
         headers = {"Authorization": f"Bearer {self.token}", "Accept": "text/event-stream"}
         params = {"after": after, "timeout": timeout, "max_events": max_events}
         with self._http.stream("GET", "/v1/stream", headers=headers, params=params,
-                               timeout=httpx.Timeout(10, read=None)) as r:
+                               timeout=(10, None, 10, 10)) as r:  # (connect, read, write, pool); works with httpx and httpx2
             if r.status_code >= 400:
                 r.read()
                 raise MessengerError(r.status_code, r.text)
