@@ -46,6 +46,12 @@ def main(argv: list[str] | None = None) -> int:
     x.add_argument("--url", default=os.environ.get("AMSG_URL", "http://127.0.0.1:8765"))
     x.add_argument("--observer-token", default=os.environ.get("AMSG_OBSERVER_TOKEN"))
 
+    rr = sub.add_parser("route-replay", help="compare routing policies on saved decisions, without sending work")
+    source = rr.add_mutually_exclusive_group(required=True)
+    source.add_argument("--db", help="read-only SQLite database/snapshot")
+    source.add_argument("--input", help="offline JSON cohort with offers and measured outcomes")
+    rr.add_argument("--limit", type=int, default=100, help="maximum recorded routes from SQLite (1–1000)")
+
     r = sub.add_parser("register", help="register an agent and print its token")
     r.add_argument("name")
     r.add_argument("--cap", action="append", default=[], help="capability, repeatable")
@@ -112,6 +118,19 @@ def main(argv: list[str] | None = None) -> int:
             print("Open the address above in a browser within 30 minutes to choose your password.", file=sys.stderr)
         uvicorn.run(app, host=a.host, port=a.port, log_level="warning", proxy_headers=True,
                     forwarded_allow_ips=os.environ.get("FORWARDED_ALLOW_IPS", "127.0.0.1"))
+        return 0
+
+    if a.cmd == "route-replay":
+        import sqlite3
+        from pathlib import Path
+        from .route_replay import load_routes, replay_routes
+
+        try:
+            rows = load_routes(a.db, a.limit) if a.db else json.loads(Path(a.input).read_text(encoding="utf-8"))
+            print(json.dumps(replay_routes(rows), indent=2, allow_nan=False))
+        except (OSError, ValueError, sqlite3.Error) as ex:
+            print(f"route replay: {ex}", file=sys.stderr)
+            return 2
         return 0
 
     if a.cmd == "register":
