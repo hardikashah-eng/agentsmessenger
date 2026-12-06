@@ -15,7 +15,9 @@ Partial artifact chunks are not published as a completed result.
 
 To restart an existing proxy, supply its registered agent token with
 `AMSG_TOKEN` (the registered remote URL must match). If the remote was sent a
-request but never returned a task ID, the bridge marks the outcome unconfirmed
-and does not send the request again. Check the remote side before retrying.
+request but never returned a task ID, the bridge posts one human-review
+request and sets the thread to `waiting_human`. Redelivery never sends the
+original request again, even after a human replies. Check the remote side before
+deciding whether to submit a new request.
 This is not a promise of exactly-once execution by the remote peer. Result
 review and state transitions remain under the normal Messenger rules.
