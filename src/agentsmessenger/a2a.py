@@ -12,8 +12,8 @@ Outbound: A2AProxy registers a remote A2A agent as a messenger agent.
   tasks/get, and the outcome is posted back as a `result` (or `ask_human`
   when the remote needs input).
 
-Implements the core of the A2A JSON-RPC binding (protocol 0.3); streaming
-(message/stream) and push notifications are not bridged yet.
+Outbound task streaming is supported for explicitly streaming-capable peers.
+The inbound API remains protocol 0.3 without streaming; push is not supported.
 """
 
 from __future__ import annotations
@@ -21,13 +21,17 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
+from collections.abc import Iterator
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from .a2a_stream import STOP_STATES, Timeline, event_key, frames, kind_value, rpc_result, status_name
 from .bus import Bus, Forbidden, NotFound
+from .client import MessengerError
 from .guards import GuardError
 from .models import Address, AgentRecord, Envelope, EnvelopeIn, Intent, Thread, ThreadState, TERMINAL
 
@@ -57,7 +61,7 @@ def parts_to_content(parts: list[dict[str, Any]]) -> tuple[dict[str, Any], str |
     texts: list[str] = []
     artifacts: list[str] = []
     for p in parts or []:
-        kind = p.get("kind") or p.get("type")
+        kind = p.get("kind") or p.get("type") or next((k for k in ("text", "data", "file") if k in p), None)
         if kind == "text":
             texts.append(str(p.get("text", "")))
         elif kind == "data" and isinstance(p.get("data"), dict):
@@ -249,46 +253,92 @@ class A2AClient:
 
     def __init__(self, url: str, token: str | None = None, http: httpx.Client | None = None) -> None:
         self.url = url
+        self.streaming = False
+        self.version = "0.3"
         self._http = http or httpx.Client(timeout=60)
         self._headers = {"Authorization": f"Bearer {token}"} if token else {}
 
     def card(self) -> dict[str, Any]:
-        for path in ("/.well-known/agent-card.json", "/.well-known/agent.json"):
-            r = self._http.get(self.url.rstrip("/") + path, headers=self._headers)
+        origin = urlsplit(self.url)
+        paths = dict.fromkeys(f"{base}/.well-known/{name}"
+                             for base in (self.url.rstrip("/"), f"{origin.scheme}://{origin.netloc}")
+                             for name in ("agent-card.json", "agent.json"))
+        for path in paths:
+            r = self._http.get(path, headers=self._headers)
             if r.status_code == 200:
-                return r.json()
+                card = r.json()
+                self.streaming = (card.get("capabilities") or {}).get("streaming") is True
+                # The operator supplied the RPC URL. Do not follow card-advertised URLs or forward the token.
+                for interface in card.get("supportedInterfaces") or []:
+                    if interface.get("protocolBinding") == "JSONRPC" and \
+                            str(interface.get("protocolVersion", "")).startswith("1.") and \
+                            (not interface.get("url") or interface["url"].rstrip("/") == self.url.rstrip("/")):
+                        self.version = "1.0"
+                        self._headers["A2A-Version"] = self.version
+                        break
+                return card
         raise RuntimeError(f"no agent card at {self.url}")
 
     def call(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        rid = uuid.uuid4().hex
         r = self._http.post(self.url, headers=self._headers,
-                            json={"jsonrpc": "2.0", "id": uuid.uuid4().hex, "method": method, "params": params})
-        body = r.json()
-        if "error" in body:
-            raise RuntimeError(f"A2A error {body['error'].get('code')}: {body['error'].get('message')}")
-        return body["result"]
+                            json={"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
+        r.raise_for_status()
+        return rpc_result(r.json(), rid)
 
-    def send(self, payload: dict[str, Any], text: str | None, task_id: str | None = None,
-             blocking: bool = True, skill: str | None = None) -> dict[str, Any]:
+    def _stream(self, method: str, params: dict[str, Any]) -> Iterator[dict[str, Any]]:
+        rid = uuid.uuid4().hex
+        with self._http.stream("POST", self.url, headers={**self._headers, "Accept": "text/event-stream"},
+                               json={"jsonrpc": "2.0", "id": rid, "method": method, "params": params}) as r:
+            r.raise_for_status()
+            if r.headers.get("content-type", "").split(";")[0].strip() != "text/event-stream":
+                raise ValueError("A2A streaming endpoint did not return SSE")
+            yield from frames(r.iter_lines(), rid)
+
+    def _message(self, payload: dict[str, Any], text: str | None, task_id: str | None,
+                 skill: str | None, message_id: str | None = None) -> dict[str, Any]:
         parts: list[dict[str, Any]] = []
         if text:
-            parts.append({"kind": "text", "text": text})
+            parts.append({"text": text})
         if payload:
-            parts.append({"kind": "data", "data": payload})
-        msg: dict[str, Any] = {"kind": "message", "role": "user", "messageId": uuid.uuid4().hex,
-                               "parts": parts or [{"kind": "text", "text": ""}]}
+            parts.append({"data": payload})
+        if not parts:
+            parts = [{"text": ""}]
+        if self.version == "0.3":
+            parts = [{"kind": next(iter(p)), **p} for p in parts]
+        msg: dict[str, Any] = {"role": "user" if self.version == "0.3" else "ROLE_USER",
+                               "messageId": message_id or uuid.uuid4().hex, "parts": parts}
+        if self.version == "0.3":
+            msg["kind"] = "message"
         if task_id:
             msg["taskId"] = task_id
         if skill:
             msg["metadata"] = {"skill": skill}
-        return self.call("message/send", {"message": msg, "configuration": {"blocking": blocking}})
+        return msg
+
+    def send(self, payload: dict[str, Any], text: str | None, task_id: str | None = None,
+             blocking: bool = True, skill: str | None = None) -> dict[str, Any]:
+        cfg = {"blocking": blocking} if self.version == "0.3" else {"returnImmediately": not blocking}
+        result = self.call("message/send" if self.version == "0.3" else "SendMessage",
+                           {"message": self._message(payload, text, task_id, skill), "configuration": cfg})
+        return kind_value(result)[1]
+
+    def send_stream(self, payload: dict[str, Any], text: str | None, *, skill: str | None = None,
+                    message_id: str) -> Iterator[dict[str, Any]]:
+        return self._stream("message/stream" if self.version == "0.3" else "SendStreamingMessage",
+                            {"message": self._message(payload, text, None, skill, message_id)})
+
+    def subscribe(self, task_id: str) -> Iterator[dict[str, Any]]:
+        return self._stream("tasks/resubscribe" if self.version == "0.3" else "SubscribeToTask", {"id": task_id})
 
     def get(self, task_id: str) -> dict[str, Any]:
-        return self.call("tasks/get", {"id": task_id})
+        result = self.call("tasks/get" if self.version == "0.3" else "GetTask", {"id": task_id})
+        return kind_value(result)[1]
 
 
 def task_outcome(task: dict[str, Any]) -> tuple[str, dict[str, Any], str | None]:
     """(a2a_state, payload, text) gathered from a task's artifacts or status message."""
-    state = task["status"]["state"]
+    state = status_name(task["status"])
     payload: dict[str, Any] = {}
     texts: list[str] = []
     for art in task.get("artifacts") or []:
@@ -319,7 +369,11 @@ class A2AProxy:
             return
         tid = e["thread_id"]
         thread = self.messenger.thread(tid)
-        if thread.get("owner") not in (None, self.messenger.me()["id"]):
+        own_id = self.messenger.me()["id"]
+        if thread.get("owner") not in (None, own_id) or thread.get("state") in {"done", "failed", "paused", "verifying"}:
+            return
+        if self.remote.streaming:
+            self._handle_stream(e, own_id, thread)
             return
         try:
             self.messenger.claim(tid)
@@ -347,6 +401,109 @@ class A2AProxy:
                 self.messenger.set_state(tid, "failed", "proxy error")
             except Exception:  # pylint: disable=broad-exception-caught  # best effort while already failing
                 pass
+
+    def _handle_stream(self, request: dict[str, Any], own_id: str, thread: dict[str, Any]) -> None:
+        tid, seq = request["thread_id"], request["seq"]
+        try:
+            tags = self._previous_tags(tid, seq, own_id)
+        except MessengerError:
+            return
+        finished = next((t for t in tags if t.get("kind") == "bridge_finished"), None)
+        if finished:
+            if thread.get("state") == "working":
+                state = finished["a2a_state"]
+                if state not in {"input-required", "auth-required"}:
+                    self.messenger.set_state(tid, "done" if state == "completed" else "failed")
+            return
+        task_id = next((t.get("task_id") for t in tags if t.get("kind") == "task_started"), None)
+        attempted = any(t.get("kind") == "dispatching" for t in tags)
+        timeline = Timeline(self.messenger, request, task_id)
+        try:
+            self.messenger.claim(tid)
+            if thread.get("state") != "working":
+                self.messenger.set_state(tid, "working")
+            if not task_id and not attempted:
+                self.messenger.reply(request, "inform", {"_a2a": {"kind": "dispatching"}},
+                                     idempotency_key=event_key(seq, "pending", "dispatching", ""))
+                initial = self.remote.send_stream(request.get("payload") or {}, request.get("text"),
+                                                  skill=(request.get("to") or {}).get("capability"),
+                                                  message_id=event_key(seq, "pending", "dispatch", ""))
+                try:
+                    self._consume_stream(initial, timeline)
+                except (httpx.TransportError, ValueError, RuntimeError):
+                    if not timeline.task_id:
+                        raise
+            elif not task_id:
+                raise RuntimeError("remote dispatch outcome is unknown; will not repeat it")
+            self._reconcile_stream(timeline)
+            state, payload, body = task_outcome(timeline.snapshot())
+            if not timeline.task_id:
+                raise RuntimeError("A2A stream returned no task")
+            result_tag = {"kind": "bridge_finished", "a2a_task_id": timeline.task_id, "a2a_state": state}
+            intent = "result" if state == "completed" else "ask_human" if state in {"input-required", "auth-required"} else "error"
+            self.messenger.reply(request, intent, {**payload, "_a2a": result_tag},
+                                 text=body or (None if intent == "result" else f"Remote A2A task: {state}"),
+                                 idempotency_key=event_key(seq, timeline.task_id, "bridge_finished", state))
+            if intent == "result":
+                self.messenger.set_state(tid, "done")
+            elif intent == "error":
+                self.messenger.set_state(tid, "failed", f"remote task {state}")
+        except MessengerError:
+            return  # A thread may have been paused or reassigned; don't force a local state change.
+        except (httpx.HTTPError, ValueError, RuntimeError, KeyError, TypeError) as ex:
+            # Do not publish arbitrary server text or re-dispatch a possibly accepted request.
+            try:
+                self.messenger.reply(request, "inform", {"_a2a": {"kind": "bridge_interrupted", "task_id": timeline.task_id}},
+                                     text=f"A2A bridge interrupted ({type(ex).__name__}); remote outcome is not confirmed.",
+                                     idempotency_key=event_key(seq, timeline.task_id or "pending", "interrupted", ""))
+            except MessengerError:
+                pass
+
+    def _previous_tags(self, thread_id: str, seq: int, own_id: str) -> list[dict[str, Any]]:
+        tags = []
+        after = seq
+        while page := self.messenger.messages(thread_id, after):
+            for delivery in page:
+                msg = delivery["envelope"]
+                data = msg.get("payload", {}).get("_a2a")
+                if msg.get("sender") == own_id and msg.get("in_reply_to") == seq and isinstance(data, dict):
+                    tags.append(data)
+            cursor = page[-1]["envelope"]["seq"]
+            if cursor <= after:
+                raise ValueError("Messenger returned a non-advancing cursor")
+            after = cursor
+        return tags
+
+    @staticmethod
+    def _consume_stream(updates: Iterator[dict[str, Any]], timeline: Timeline) -> None:
+        try:
+            for update in updates:
+                timeline.ingest(update)
+                if status_name(timeline.status) in STOP_STATES:
+                    break
+        finally:
+            close = getattr(updates, "close", None)
+            if close:
+                close()
+
+    def _reconcile_stream(self, timeline: Timeline) -> None:
+        # Check a snapshot before resubscribing, including when the remote finished offline.
+        # If a task finishes in the snapshot/subscription race, the next GetTask settles it.
+        deadline = time.monotonic() + self.max_wait
+        while timeline.task_id and time.monotonic() < deadline:
+            timeline.ingest(self.remote.get(timeline.task_id))
+            if status_name(timeline.status) in STOP_STATES:
+                return
+            try:
+                self._consume_stream(self.remote.subscribe(timeline.task_id), timeline)
+            except (httpx.TransportError, ValueError, RuntimeError):
+                pass
+            if status_name(timeline.status) in STOP_STATES:
+                # Fetch the authoritative complete artifact list even after a terminal stream frame.
+                timeline.ingest(self.remote.get(timeline.task_id))
+                return
+            time.sleep(self.poll_seconds)
+        raise RuntimeError("A2A task did not finish within the reconciliation window")
 
     def run(self, stop: Any = None) -> None:
         self.messenger.listen(self.handle, stop=stop or (lambda: False))

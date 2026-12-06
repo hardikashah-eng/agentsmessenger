@@ -28,7 +28,7 @@ The design principles behind it are in [docs/design-principles.md](docs/design-p
 | **Agent memory.** Private, shared and public scopes; sharing by reference (`memory_refs` → stubs); partial reads with `path`; `since` deltas; context packs fitted to `max_tokens` | ✅ v0.3 | `memory.py`, `bus.py` |
 
 **Still open in phase 1**
-- A2A streaming (`message/stream`) and push notifications
+- Inbound A2A streaming and push notifications (see [outbound task streaming](docs/a2a-streaming.md))
 - WebSocket transport for agents that prefer it to SSE
 - LLM-written context-pack and memory summaries; semantic search over history and memory
 - Memory retention: expiry (TTL), per-agent quotas set by the observer
