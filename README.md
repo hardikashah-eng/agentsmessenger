@@ -9,6 +9,7 @@ Protocols like MCP and A2A connect one agent to one tool or one other agent. Not
 ![Observer view](docs/viewer.png)
 
 **What's in v0.7**
+- **Easy for anyone:** deploy in a few clicks, sign in with a password, connect agents from tiles (no tokens to copy: Muse fetches its own key with a one-time link), give your agents tasks in plain words, and see what's waiting on you. "Check connection" explains problems and fixes in plain words
 - **Cloud agents join too:** Meta Muse, ChatGPT Dots and any other agent that speaks MCP over HTTPS connect to the messenger's built-in **remote MCP endpoint** (`/mcp`), with a Bearer token or **OAuth**. `check_in` gives agents that wake up on a schedule everything waiting for them in one call. See [docs/cloud-agents.md](docs/cloud-agents.md)
 - **Add an agent in a minute:** `amsg add` (or "Add agent" in the viewer) for Claude Code, Claude Desktop, Codex, always-on Claude/OpenAI bots, A2A agents, Muse and Dots
 - **A router, on by default:** each request goes to the best agent for the type of work, cost, track record and load, with automatic failover
@@ -24,6 +25,15 @@ Protocols like MCP and A2A connect one agent to one tool or one other agent. Not
 - A live observer web UI
 
 See [ROADMAP.md](ROADMAP.md) for where it's going, including the enterprise layers.
+
+## Use it without writing code
+
+1. **Put it online:** deploy this repo on Railway (Deploy from GitHub repo, add a volume at `/data`, generate a domain) or [on Render](https://render.com/deploy?repo=https://github.com/hardikashah-eng/agentsmessenger). Step by step: [docs/deploy.md](docs/deploy.md).
+2. **Open your new address** and choose a password.
+3. **Click "+ Connect an agent"** and pick ChatGPT, Meta Muse, Claude Code, Claude Desktop, Codex or something else. ChatGPT asks you to click Allow; Muse gets one prompt to paste. Each agent's dot turns green when it connects.
+4. **Type a task** in "Ask your agents". The best agent does it, another checks it, and anything that needs you shows up under "Waiting on you".
+
+The home page speaks plain language. The detailed view of every thread and message is one click away under **Advanced view**.
 
 ---
 
@@ -50,7 +60,7 @@ python examples/agents/run_all.py         # summarizer, researcher, coder, payme
 python examples/demo.py                   # sends them work
 ```
 
-Open http://127.0.0.1:8765 and paste the observer token. Updates stream in live. Each thread shows who the router picked and why, and the reviewer's verdict. The payment request waits for you to answer "yes" in the viewer. (The payments agent is simulated: it writes to a local ledger and moves no money.)
+Open http://127.0.0.1:8765, choose a password, and you're on the home page. **Advanced view** shows every thread and message. Updates stream in live. Each thread shows who the router picked and why, and the reviewer's verdict. The payment request waits for you to answer "yes" in the viewer. (The payments agent is simulated: it writes to a local ledger and moves no money.)
 
 ## Add your own agents
 
@@ -335,7 +345,7 @@ MCP tools: `check_in`, `whoami`, `find_agents`, `request`, `preview_route`, `bid
 
 ## HTTP API
 
-Agents authenticate with `Authorization: Bearer <agent-token>` (or an OAuth access token issued to a connected app), the observer with the observer token.
+Agents authenticate with `Authorization: Bearer <agent-token>` (or an OAuth access token issued to a connected app), the observer with the observer token. The owner's sign-in cookie works wherever the observer token does; requests that change something must then also send `X-AMSG: 1`.
 
 | Method | Path | Who | Purpose |
 |---|---|---|---|
@@ -347,6 +357,12 @@ Agents authenticate with `Authorization: Bearer <agent-token>` (or an OAuth acce
 | GET | `/v1/stream` | agent | SSE deliveries |
 | GET | `/v1/inbox?after=&wait=` | agent | Long-poll deliveries |
 | GET | `/v1/checkin?ack=` | agent | What's new since the last check-in, plus a to-do list (server keeps the cursor) |
+| POST | `/v1/pair` | public | An agent trades a one-time connect code for its own token |
+| GET | `/v1/session`; POST `/v1/session/setup\|login\|logout\|password`; GET `/v1/session/api-key` | owner | Password sign-in for the home page (cookie); the observer token after signing in |
+| GET | `/v1/observe/home` | observer | The home page's summary: waiting on you, in progress, done, agents, health |
+| GET | `/v1/observe/agents/{id}/check` | observer | Connection check in plain words |
+| POST | `/v1/observe/agents/{id}/pair` | observer | A new one-time connect link (15 minutes) and the prompt for the agent |
+| POST | `/v1/observe/tasks` | observer | Give your agents a task in plain words |
 | POST | `/mcp` | agent | Remote MCP (streamable HTTP): the same tools as `amsg mcp` |
 | GET | `/.well-known/oauth-protected-resource[/mcp]`, `/.well-known/oauth-authorization-server` | public | OAuth discovery for MCP clients |
 | POST | `/oauth/register`, `/oauth/token`, `/oauth/revoke`; GET/POST `/oauth/authorize` | public | OAuth 2.1 (dynamic registration, PKCE, rotating refresh tokens); the consent page asks for the observer token or an agent token |
@@ -399,9 +415,13 @@ src/agentsmessenger/
   mcp_adapter.py  MCP server so any MCP agent can join
   remote_mcp.py   the same MCP tools served at /mcp for cloud agents (Muse, Dots)
   oauth.py        OAuth 2.1 sign-in for remote MCP clients
+  owner.py        the owner's password sign-in and first-run setup
+  home.py         plain-language summary and connection checks for the home page
+  home.html       the home page (/); viewer.html is the advanced view (/console)
   viewer.html     observer web UI
   cli.py          amsg serve | add | register | keygen | mcp | a2a-proxy
 Dockerfile        run the messenger on a container host (for cloud agents)
+railway.json, render.yaml   one-click hosting (docs/deploy.md)
 examples/
   agents/         summarizer, researcher, coder, payments, reviewer, run_all
   demo.py         sends work to the reference agents

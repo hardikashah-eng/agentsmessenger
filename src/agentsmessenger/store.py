@@ -23,6 +23,15 @@ CREATE TABLE IF NOT EXISTS agents (
   registered_at TEXT NOT NULL,
   last_seen TEXT
 );
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pairings (
+  code_hash TEXT PRIMARY KEY,
+  agent_id TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS agent_cursors (
   agent_id TEXT PRIMARY KEY,
   seq INTEGER NOT NULL
@@ -212,6 +221,7 @@ class Store:
         # Held by the bus for a whole state change, so readers never see one half-done
         # (e.g. a routed message before its routing note).
         self.lock = self._lock
+        self.path = path
         self._db = _LockedConn(path, self._lock)
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.executescript(SCHEMA)
@@ -268,6 +278,52 @@ class Store:
             return self.get_agent(r["agent_id"])
         r = self._db.execute("SELECT * FROM agents WHERE token_hash=?", (_hash(token),)).fetchone()
         return self._agent_from_row(r) if r else None
+
+    def rotate_agent_token(self, agent_id: str) -> str:
+        """Give an agent a fresh token; the old one stops working."""
+        token = "am_" + secrets.token_urlsafe(32)
+        with self._lock, self._db:
+            self._db.execute("UPDATE agents SET token_hash=? WHERE id=?", (_hash(token), agent_id))
+        return token
+
+    # ------------------------------------------------------------ settings
+    def get_setting(self, key: str) -> str | None:
+        r = self._db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return r["value"] if r else None
+
+    def set_setting(self, key: str, value: str) -> None:
+        with self._lock, self._db:
+            self._db.execute("INSERT INTO settings(key, value) VALUES (?,?) "
+                             "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
+
+    # ------------------------------------------------------------ pairing
+    def save_pairing(self, code: str, agent_id: str, expires_at: datetime) -> None:
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM pairings WHERE agent_id=? OR expires_at < ?", (agent_id, utcnow().isoformat()))
+            self._db.execute("INSERT INTO pairings(code_hash, agent_id, expires_at) VALUES (?,?,?)",
+                             (_hash(code), agent_id, expires_at.isoformat()))
+
+    def take_pairing(self, code: str) -> str | None:
+        """Single use. Returns the agent id, or None if the code is unknown or expired."""
+        with self._lock, self._db:
+            r = self._db.execute("SELECT agent_id, expires_at FROM pairings WHERE code_hash=?", (_hash(code),)).fetchone()
+            self._db.execute("DELETE FROM pairings WHERE code_hash=?", (_hash(code),))
+        if not r or datetime.fromisoformat(r["expires_at"]) <= utcnow():
+            return None
+        return r["agent_id"]
+
+    def pending_pairing(self, agent_id: str) -> datetime | None:
+        r = self._db.execute("SELECT expires_at FROM pairings WHERE agent_id=?", (agent_id,)).fetchone()
+        return datetime.fromisoformat(r["expires_at"]) if r else None
+
+    def oauth_status(self, agent_id: str) -> dict[str, Any]:
+        """Whether a connected app (e.g. ChatGPT) holds a usable sign-in for this agent."""
+        now = utcnow().isoformat()
+        rows = self._db.execute("SELECT kind, MAX(expires_at) AS until FROM oauth_tokens WHERE agent_id=? GROUP BY kind",
+                                (agent_id,)).fetchall()
+        latest = {r["kind"]: r["until"] for r in rows}
+        return {"ever": bool(latest), "access_valid": bool(latest.get("access") and latest["access"] > now),
+                "refresh_valid": bool(latest.get("refresh") and latest["refresh"] > now)}
 
     # ------------------------------------------------------ check-in cursors
     def get_cursor(self, agent_id: str) -> int:

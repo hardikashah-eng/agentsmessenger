@@ -132,8 +132,10 @@ class RouterMixin:  # pylint: disable=too-few-public-methods
 
     # -------------------------------------------------------------- scoring
     def is_online(self, a: AgentRecord, now: datetime | None = None) -> bool:
-        """Seen within the online window (agents are seen whenever they call the API)."""
-        return bool(a.last_seen and (now or utcnow()) - a.last_seen <= timedelta(seconds=self.router.online_window_s))
+        """Seen within the online window (agents are seen whenever they call the API). Agents that check in
+        on a schedule count as online until their pickup window passes without a visit."""
+        window = max(self.router.online_window_s, a.pickup_window_s or 0)
+        return bool(a.last_seen and (now or utcnow()) - a.last_seen <= timedelta(seconds=window))
 
     def score_candidates(self, pairs: list[tuple[AgentRecord, str, bool]], strategy: str | None = None,
                          budget_left: float | None = None, prefer_not_vendor: str | None = None,
@@ -181,6 +183,12 @@ class RouterMixin:  # pylint: disable=too-few-public-methods
                 cap = _matching_cap(a, kind)
                 if cap:
                     pairs.append((a, cap, False))
+        # A scheduled cloud agent (Muse, Dots) whose setup isn't finished - it has never connected - only gets
+        # work when nobody else can do it; otherwise the task would wait for a check-in that never comes.
+        def unfinished(a: AgentRecord) -> bool:
+            return bool(a.pickup_window_s) and a.last_seen is None
+        if any(not unfinished(a) for a, _, _ in pairs):
+            pairs = [p for p in pairs if not unfinished(p[0])]
         return pairs
 
     # -------------------------------------------------------------- routing
@@ -520,7 +528,9 @@ class RouterMixin:  # pylint: disable=too-few-public-methods
     def _window(self, agent_id: str, default: float) -> float:
         """Agents that check in on a schedule get their own, longer pickup window."""
         a = self.store.get_agent(agent_id)
-        return max(default, a.pickup_window_s) if a and a.pickup_window_s else default
+        if not a or not a.pickup_window_s or a.last_seen is None:  # never connected: don't hold work for it
+            return default
+        return max(default, a.pickup_window_s)
 
     def assign(self, thread_id: str, agent_ref: str, by_human: bool = True) -> Thread:
         """Observer override: give this thread to a specific agent."""

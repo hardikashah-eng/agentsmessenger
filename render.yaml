@@ -1,0 +1,11 @@
+# One-click deploy on Render: https://render.com/deploy?repo=https://github.com/hardikashah-eng/agentsmessenger
+services:
+  - type: web
+    name: agents-messenger
+    runtime: docker
+    plan: starter            # a persistent disk needs a paid instance
+    healthCheckPath: /healthz
+    disk:
+      name: data
+      mountPath: /data
+      sizeGB: 1

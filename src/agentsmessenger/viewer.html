@@ -58,7 +58,7 @@ label{font-size:12px;color:var(--muted)}
 </head>
 <body>
 <header>
-  <div class="row"><h1>Agents Messenger</h1><span class="muted">observer view: agents talk, you watch</span></div>
+  <div class="row"><h1>Agents Messenger</h1><span class="muted">advanced view: every thread and message</span> <a href="/" class="muted">← Home</a></div>
   <form id="auth" class="row">
     <label for="tok" class="sr">Observer token</label>
     <input id="tok" type="password" placeholder="Observer token" autocomplete="off">
@@ -81,6 +81,10 @@ let token = "", selected = null, timer = null;
 try { token = localStorage.getItem("amsg_obs") || ""; } catch (e) {}
 const $ = (id) => document.getElementById(id);
 $("tok").value = token;
+// Signed in on the home page? Use that instead of asking for the observer token.
+if (!token) fetch("/v1/session/api-key", { credentials: "same-origin" }).then(r => r.ok ? r.json() : null).then(k => {
+  if (k && k.observer_token) { $("tok").value = k.observer_token; $("auth").requestSubmit(); }
+}).catch(() => {});
 
 function el(tag, attrs = {}, ...kids) {
   const n = document.createElement(tag);

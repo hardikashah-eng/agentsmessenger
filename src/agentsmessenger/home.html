@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agents Messenger</title>
+<style>
+:root{--bg:#f5f4f0;--card:#fff;--ink:#1c1c1a;--muted:#66655f;--line:#e3e1da;--accent:#2f5bd3;--accent-ink:#fff;
+--ok:#1f8a4c;--ok-bg:#e6f4ec;--warn:#a86400;--warn-bg:#fdf1dc;--bad:#b3261e;--bad-bg:#fbe9e7;--grey:#9a998f;--r:12px}
+@media (prefers-color-scheme:dark){:root{--bg:#161614;--card:#1f1f1c;--ink:#ecebe6;--muted:#a3a29a;--line:#33322d;
+--accent:#7c9cf5;--accent-ink:#10131c;--ok:#5cc98a;--ok-bg:#183324;--warn:#e6a94a;--warn-bg:#3a2c12;--bad:#f08a80;--bad-bg:#3d1c19}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:14px 22px;border-bottom:1px solid var(--line);background:var(--card);position:sticky;top:0;z-index:5}
+header h1{font-size:17px;margin:0;font-weight:650;flex:1}header a,header button.link{color:var(--muted);font-size:14px;text-decoration:none;background:none;border:0;cursor:pointer;padding:4px 6px}
+header a:hover,header button.link:hover{color:var(--ink)}
+main{max-width:1060px;margin:0 auto;padding:22px}.grid{display:grid;grid-template-columns:1.35fr 1fr;gap:20px}
+@media (max-width:860px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:18px 20px;margin-bottom:20px}
+h2{font-size:15px;margin:0 0 12px;font-weight:650;display:flex;align-items:center;gap:8px}
+h2 .count{background:var(--accent);color:var(--accent-ink);font-size:12px;border-radius:999px;padding:0 8px;font-weight:600}
+.muted{color:var(--muted)}.small{font-size:13px}
+textarea,input[type=text],input[type=password],select{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:10px 12px}
+textarea{min-height:84px;resize:vertical}textarea:focus,input:focus,select:focus{outline:2px solid var(--accent);outline-offset:-1px}
+button{font:inherit;cursor:pointer;border-radius:9px;padding:9px 15px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+button.small{padding:5px 10px;font-size:13px}button:disabled{opacity:.55;cursor:default}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.row.end{justify-content:flex-end}.spacer{flex:1}
+.item{border-top:1px solid var(--line);padding:12px 0}.item:first-of-type{border-top:0;padding-top:2px}
+.item .t{font-weight:600}.item .s{color:var(--muted);font-size:13.5px}
+.result{background:var(--bg);border-radius:9px;padding:10px 12px;margin:8px 0;white-space:pre-wrap;font-size:14px;max-height:220px;overflow:auto}
+.agents{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.agent{border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:var(--card)}
+.agent .n{font-weight:650;display:flex;align-items:center;gap:8px}.agent .k{font-size:12.5px;color:var(--muted)}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block;flex:none}
+.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.problem{background:var(--bad)}.dot.never{background:var(--grey)}
+.banner{border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:14px}.banner.problem{background:var(--bad-bg);color:var(--bad)}
+.banner.warn{background:var(--warn-bg);color:var(--warn)}.banner b{display:block}
+.checks div{padding:6px 0;font-size:13.5px}.checks .fix{color:var(--muted);display:block}
+.empty{color:var(--muted);font-size:14px;padding:4px 0}
+.center{max-width:420px;margin:9vh auto}.center h1{font-size:24px;margin:0 0 6px}.center p{color:var(--muted);margin:0 0 18px}
+label{display:block;font-weight:600;font-size:14px;margin:14px 0 6px}.err{color:var(--bad);font-size:14px;min-height:20px;margin-top:8px}
+dialog{border:0;border-radius:16px;padding:0;max-width:640px;width:calc(100% - 28px);background:var(--card);color:var(--ink)}
+dialog::backdrop{background:rgba(0,0,0,.45)}.dlg{padding:22px 24px}.dlg h3{margin:0 0 6px;font-size:18px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin-top:14px}
+.tile{text-align:left;padding:14px;border-radius:12px;border:1px solid var(--line);background:var(--bg)}.tile:hover{border-color:var(--accent)}
+.tile b{display:block;font-size:15px}.tile span{font-size:12.5px;color:var(--muted)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}.chip{border-radius:999px;padding:5px 11px;font-size:13px;background:var(--bg)}
+.chip.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+ol.steps{padding-left:20px;margin:10px 0}ol.steps li{margin:6px 0}
+.copy{position:relative;background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:10px 12px;margin:8px 0;font:13px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-word;max-height:200px;overflow:auto}
+.copy button{position:sticky;float:right;top:0;margin-left:8px}
+.status{display:flex;gap:10px;align-items:center;padding:12px 14px;border-radius:10px;background:var(--bg);margin-top:12px;font-weight:600}
+.spin{width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:s 1s linear infinite}
+@keyframes s{to{transform:rotate(360deg)}}
+details summary{cursor:pointer;color:var(--muted);font-size:14px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<dialog id="dlg"><div class="dlg" id="dlgbody"></div></dialog>
+<script>
+"use strict";
+const $app = document.getElementById("app"), dlg = document.getElementById("dlg"), dlgBody = document.getElementById("dlgbody");
+let opts = null, data = null, es = null, pollT = null;
+
+function el(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") n.className = v; else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if (k === "value") n.value = v; else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) n.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return n;
+}
+async function api(path, method = "GET", body) {
+  const r = await fetch(path, { method, credentials: "same-origin",
+    headers: { "X-AMSG": "1", ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
+    body: body !== undefined ? JSON.stringify(body) : undefined });
+  const out = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(out.detail || out.message || r.statusText); e.status = r.status; throw e; }
+  return out;
+}
+function copyBox(text, label = "Copy") {
+  const b = el("button", { class: "small", onclick: async () => { try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; setTimeout(() => b.textContent = label, 1500); } catch (e) { b.textContent = "Select and copy"; } } }, label);
+  return el("div", { class: "copy" }, b, text);
+}
+function openDialog(...kids) { dlgBody.replaceChildren(...kids); if (!dlg.open) dlg.showModal(); }
+function closeDialog() { dlg.close(); stopWatch(); }
+dlg.addEventListener("close", () => stopWatch());
+
+/* ---------------------------------------------------------------- sign-in */
+async function start() {
+  let s;
+  try { s = await api("/v1/session"); } catch (e) { $app.replaceChildren(el("div", { class: "center" }, el("h1", {}, "Can't reach the messenger"), el("p", {}, e.message))); return; }
+  if (s.setup_needed) return setupScreen(s);
+  if (!s.signed_in) return loginScreen();
+  opts = await api("/v1/onboard/options");
+  mainScreen();
+}
+function setupScreen(s) {
+  const pw = el("input", { type: "password", id: "pw", autocomplete: "new-password", required: true, minlength: 8 });
+  const pw2 = el("input", { type: "password", id: "pw2", autocomplete: "new-password", required: true });
+  const code = el("input", { type: "password", id: "code", autocomplete: "off" });
+  const err = el("div", { class: "err" });
+  const form = el("form", { onsubmit: async (ev) => {
+    ev.preventDefault(); err.textContent = "";
+    if (pw.value.length < 8) return err.textContent = "Use at least 8 characters.";
+    if (pw.value !== pw2.value) return err.textContent = "The two passwords don't match.";
+    try { await api("/v1/session/setup", "POST", { password: pw.value, setup_code: code.value || null }); start(); }
+    catch (e) { err.textContent = e.message; }
+  } },
+    el("label", { for: "pw" }, "Choose a password"), pw,
+    el("label", { for: "pw2" }, "Type it again"), pw2,
+    s.claim_open ? null : el("div", {}, el("label", { for: "code" }, "Setup code"), code,
+      el("div", { class: "muted small" }, "The 30-minute setup window has passed. Restart the service to reopen it, or enter the observer token from the server's log.")),
+    el("div", { class: "row", style: "margin-top:18px" }, el("button", { class: "primary", type: "submit" }, "Set up my messenger")), err);
+  $app.replaceChildren(el("div", { class: "center card" }, el("h1", {}, "Welcome to Agents Messenger"),
+    el("p", {}, "One place where all your AI agents work together: ChatGPT, Muse, Claude and others. First, choose a password so only you can manage it."), form));
+  pw.focus();
+}
+function loginScreen() {
+  const pw = el("input", { type: "password", id: "pw", autocomplete: "current-password", required: true });
+  const err = el("div", { class: "err" });
+  $app.replaceChildren(el("div", { class: "center card" }, el("h1", {}, "Agents Messenger"), el("p", {}, "Sign in to manage your agents."),
+    el("form", { onsubmit: async (ev) => { ev.preventDefault(); err.textContent = "";
+      try { await api("/v1/session/login", "POST", { password: pw.value }); start(); } catch (e) { err.textContent = e.message; } } },
+      el("label", { for: "pw" }, "Password"), pw,
+      el("div", { class: "row", style: "margin-top:18px" }, el("button", { class: "primary", type: "submit" }, "Sign in")), err)));
+  pw.focus();
+}
+
+/* ------------------------------------------------------------------- main */
+function mainScreen() {
+  $app.replaceChildren(
+    el("header", {}, el("h1", {}, "Agents Messenger"),
+      el("a", { href: "/console", title: "The detailed view: every thread, message, rating and setting" }, "Advanced view"),
+      el("button", { class: "link", onclick: settings }, "Settings"),
+      el("button", { class: "link", onclick: async () => { await api("/v1/session/logout", "POST"); location.reload(); } }, "Sign out")),
+    el("main", {}, el("div", { id: "banners" }),
+      el("div", { class: "grid" },
+        el("div", {}, askCard(), el("div", { id: "waiting" }), el("div", { id: "progress" }), el("div", { id: "done" })),
+        el("div", {}, el("div", { id: "agents" })))));
+  refresh();
+  try { es = new EventSource("/v1/observe/stream?after=-1"); es.addEventListener("envelope", kick); } catch (e) {}
+  pollT = setInterval(refresh, 20000);
+}
+let kickT = null;
+function kick() { if (kickT) return; kickT = setTimeout(() => { kickT = null; if (!document.activeElement || !["TEXTAREA", "INPUT"].includes(document.activeElement.tagName)) refresh(); }, 400); }
+
+function askCard() {
+  const ta = el("textarea", { id: "task", placeholder: "Ask your agents for anything, in plain words. For example: find three good articles comparing agent-to-agent protocols and summarize them." });
+  const pref = el("select", { id: "pref", style: "width:auto" }, el("option", { value: "" }, "Best overall"),
+    el("option", { value: "quality" }, "Best quality"), el("option", { value: "cheapest" }, "Cheapest"), el("option", { value: "fastest" }, "Fastest"));
+  const msg = el("span", { class: "muted small" });
+  const send = el("button", { class: "primary", onclick: async () => {
+    if (ta.value.trim().length < 3) return;
+    send.disabled = true; msg.textContent = "";
+    try { await api("/v1/observe/tasks", "POST", { text: ta.value.trim(), prefer: pref.value || null }); ta.value = ""; msg.textContent = "Sent. It shows up under In progress."; refresh(); }
+    catch (e) { msg.textContent = e.message; } finally { send.disabled = false; }
+  } }, "Send to my agents");
+  return el("section", { class: "card" }, el("h2", {}, "Ask your agents"), ta,
+    el("div", { class: "row", style: "margin-top:10px" }, msg, el("span", { class: "spacer" }), pref, send));
+}
+
+async function refresh() {
+  try { data = await api("/v1/observe/home"); }
+  catch (e) { if (e.status === 401) { location.reload(); } return; }
+  renderBanners(); renderWaiting(); renderProgress(); renderDone(); renderAgents();
+}
+function renderBanners() {
+  document.getElementById("banners").replaceChildren(...data.health.map(h =>
+    el("div", { class: "banner " + h.level }, el("b", {}, h.text), h.fix)));
+}
+function renderWaiting() {
+  const w = data.waiting_on_you;
+  const box = el("section", { class: "card" }, el("h2", {}, "Waiting on you", w.length ? el("span", { class: "count" }, w.length) : null));
+  if (!w.length) box.append(el("div", { class: "empty" }, "Nothing needs you right now."));
+  for (const t of w) {
+    const it = el("div", { class: "item" }, el("div", { class: "t" }, t.subject), el("div", { class: "s" }, t.status + " · " + t.updated));
+    if (t.type === "approve") {
+      const notes = el("input", { type: "text", placeholder: "Optional note (what to fix, or why it's good)" });
+      it.append(el("div", { class: "result" }, t.result || "(no text in the result)"), notes,
+        el("div", { class: "row", style: "margin-top:8px" },
+          el("button", { class: "primary small", onclick: () => verdict(t.id, "approve", notes.value) }, "Approve"),
+          el("button", { class: "small", onclick: () => verdict(t.id, "reject", notes.value) }, "Send back")));
+    } else {
+      const ans = el("textarea", { placeholder: "Your answer", style: "min-height:60px" });
+      it.append(el("div", { class: "result" }, t.question), ans,
+        el("div", { class: "row", style: "margin-top:8px" }, el("button", { class: "primary small", onclick: async () => {
+          if (!ans.value.trim()) return; await api(`/v1/observe/threads/${t.id}/messages`, "POST", { text: ans.value.trim() }); refresh(); } }, "Send answer")));
+    }
+    box.append(it);
+  }
+  document.getElementById("waiting").replaceChildren(box);
+}
+async function verdict(id, v, notes) { try { await api(`/v1/observe/threads/${id}/verdict`, "POST", { verdict: v, notes: notes || "" }); } catch (e) { alert(e.message); } refresh(); }
+function renderProgress() {
+  const p = data.in_progress;
+  const box = el("section", { class: "card" }, el("h2", {}, "In progress", p.length ? el("span", { class: "count" }, p.length) : null));
+  if (!p.length) box.append(el("div", { class: "empty" }, "No tasks running. Ask your agents for something above."));
+  for (const t of p) box.append(el("div", { class: "item" }, el("div", { class: "t" }, t.subject),
+    el("div", { class: "s" }, t.status + " · asked by " + t.from + " · " + t.updated)));
+  document.getElementById("progress").replaceChildren(box);
+}
+function renderDone() {
+  const d = data.done;
+  if (!d.length) return document.getElementById("done").replaceChildren();
+  const box = el("section", { class: "card" }, el("h2", {}, "Recently finished"));
+  for (const t of d) box.append(el("div", { class: "item" },
+    el("div", { class: "t" }, (t.ok ? "✓ " : "✗ ") + t.subject), el("div", { class: "s" }, t.status + " · " + t.updated),
+    t.result ? el("details", {}, el("summary", {}, "Show result"), el("div", { class: "result" }, t.result)) : null));
+  document.getElementById("done").replaceChildren(box);
+}
+const KIND_LABEL = { dots: "ChatGPT", muse: "Meta Muse", "claude-code": "Claude Code", "claude-desktop": "Claude Desktop",
+  codex: "Codex", "claude-bot": "Claude bot", "openai-bot": "OpenAI bot", a2a: "A2A agent", "remote-mcp": "Cloud agent" };
+function renderAgents() {
+  const a = data.agents;
+  const box = el("section", { class: "card" }, el("div", { class: "row", style: "margin-bottom:12px" },
+    el("h2", { style: "margin:0" }, "Your agents"), el("span", { class: "spacer" }),
+    el("button", { class: "primary small", onclick: connectDialog }, "+ Connect an agent")));
+  if (!a.length) box.append(el("div", { class: "empty" }, "No agents yet. Connect ChatGPT, Muse, Claude or another agent to get started."));
+  const grid = el("div", { class: "agents" });
+  for (const g of a) {
+    const level = !g.connected && g.status !== "problem" ? "never" : g.status;
+    const checks = el("div", { class: "checks", hidden: true });
+    grid.append(el("div", { class: "agent" },
+      el("div", { class: "n" }, el("span", { class: "dot " + level, title: level }), g.name),
+      el("div", { class: "k" }, (KIND_LABEL[g.kind] || g.vendor || "Agent") + " · seen " + g.last_seen),
+      el("div", { class: "small", style: "margin:6px 0" }, g.paused ? "Paused" : g.headline),
+      el("div", { class: "row" },
+        el("button", { class: "small", onclick: () => showCheck(g, checks) }, "Check connection"),
+        el("button", { class: "small", onclick: async () => { await api(`/v1/observe/agents/${g.id}/${g.paused ? "resume" : "pause"}`, "POST"); refresh(); } }, g.paused ? "Resume" : "Pause"),
+        ["muse", "remote-mcp"].includes(g.kind) ? el("button", { class: "small", onclick: () => newLink(g) }, "New connect link") : null),
+      checks));
+  }
+  box.append(grid);
+  document.getElementById("agents").replaceChildren(box);
+}
+async function showCheck(g, box) {
+  if (!box.hidden) { box.hidden = true; return; }
+  const c = await api(`/v1/observe/agents/${g.id}/check`);
+  box.replaceChildren(...c.items.map(i => el("div", {}, el("span", { class: "dot " + i.level }), " ", i.text, i.fix ? el("span", { class: "fix" }, i.fix) : null)));
+  box.hidden = false;
+}
+async function newLink(g) {
+  const r = await api(`/v1/observe/agents/${g.id}/pair`, "POST");
+  showSetup(g.name, g.kind, { setup: r.setup });
+}
+
+/* ---------------------------------------------------------------- connect */
+const TILES = [
+  { kind: "dots", title: "ChatGPT", sub: "Your Dot, through a ChatGPT plugin", skills: ["research", "writing"] },
+  { kind: "muse", title: "Meta Muse", sub: "Paste one prompt into Muse", skills: ["research", "writing"] },
+  { kind: "claude-code", title: "Claude Code", sub: "On your computer", skills: ["coding"] },
+  { kind: "claude-desktop", title: "Claude Desktop", sub: "On your computer", skills: ["general"] },
+  { kind: "codex", title: "Codex", sub: "On your computer", skills: ["coding"] },
+  { kind: "remote-mcp", title: "Something else", sub: "Any agent that can use an MCP server", skills: ["general"] },
+];
+function connectDialog() {
+  openDialog(el("h3", {}, "Connect an agent"), el("div", { class: "muted" }, "Which agent do you want to add?"),
+    el("div", { class: "tiles" }, ...TILES.map(t => el("button", { class: "tile", onclick: () => connectForm(t) }, el("b", {}, t.title), el("span", {}, t.sub)))),
+    el("div", { class: "row end", style: "margin-top:16px" }, el("button", { onclick: closeDialog }, "Close")));
+}
+function connectForm(t) {
+  const taken = new Set((data.agents || []).map(a => a.name));
+  const short = { dots: "chatgpt", muse: "muse", "remote-mcp": "agent" }[t.kind] || t.title.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  let base = "my-" + short, name = base, i = 2;
+  while (taken.has(name)) name = base + "-" + i++;
+  const nm = el("input", { type: "text", id: "nm", value: name });
+  const chosen = new Set(t.skills);
+  const chips = el("div", { class: "chips" }, ...Object.entries(opts.skills).map(([k, label]) => {
+    const c = el("button", { type: "button", class: "chip" + (chosen.has(k) ? " on" : ""), onclick: () => { chosen.has(k) ? chosen.delete(k) : chosen.add(k); c.classList.toggle("on"); } }, label);
+    return c;
+  }));
+  const err = el("div", { class: "err" });
+  const go = el("button", { class: "primary", onclick: async () => {
+    go.disabled = true; err.textContent = "";
+    try {
+      const res = await api("/v1/observe/onboard", "POST", { name: nm.value, kind: t.kind, skills: [...chosen] });
+      showSetup(res.agent ? res.agent.name : nm.value, t.kind, res); refresh();
+    } catch (e) { err.textContent = e.message; go.disabled = false; }
+  } }, "Next");
+  openDialog(el("h3", {}, "Connect " + t.title),
+    el("label", { for: "nm" }, "Give it a name"), nm,
+    el("label", {}, "What should it do?"), chips,
+    el("div", { class: "muted small", style: "margin-top:6px" }, "Tasks that match these go to this agent first."), err,
+    el("div", { class: "row end", style: "margin-top:16px" }, el("button", { onclick: connectDialog }, "Back"), go));
+}
+function showSetup(name, kind, res) {
+  const s = res.setup || {};
+  const parts = [el("h3", {}, s.title || "Connect " + name)];
+  if (s.steps && s.steps.length) parts.push(el("ol", { class: "steps" }, ...s.steps.map(x => el("li", {}, x))));
+  if (kind === "muse" && s.snippet) parts.push(copyBox(s.snippet, "Copy prompt"));
+  else {
+    if (s.mcp_url) parts.push(el("div", { class: "small muted" }, "Server address:"), copyBox(s.mcp_url));
+    if (s.command) parts.push(el("div", { class: "small muted" }, "Run this on your computer:"), copyBox(s.command));
+    if (s.file) parts.push(el("div", { class: "small muted" }, "Add this to " + s.file.path + ":"), copyBox(s.file.content));
+    if (s.snippet) parts.push(el("div", { class: "small muted" }, kind === "dots" ? "Then tell your Dot:" : "Instruction for the agent:"), copyBox(s.snippet));
+  }
+  const status = el("div", { class: "status" }, el("span", { class: "spin" }), "Waiting for " + name + " to connect…");
+  parts.push(status, el("div", { class: "row end", style: "margin-top:14px" }, el("button", { onclick: closeDialog }, "Done")));
+  openDialog(...parts);
+  watch(name, status);
+}
+let watchT = null;
+function stopWatch() { if (watchT) clearInterval(watchT); watchT = null; }
+function watch(name, status) {
+  stopWatch();
+  const tick = async () => {
+    try {
+      const h = await api("/v1/observe/home");
+      const g = h.agents.find(a => a.name === name);
+      if (g && g.connected) {
+        status.replaceChildren(el("span", { class: "dot ok" }), name + " is connected. You can close this window.");
+        stopWatch(); refresh();
+      }
+    } catch (e) {}
+  };
+  watchT = setInterval(tick, 4000); tick();
+}
+
+/* --------------------------------------------------------------- settings */
+async function settings() {
+  const key = await api("/v1/session/api-key");
+  const pw = el("input", { type: "password", autocomplete: "new-password", placeholder: "New password (8+ characters)" });
+  const msg = el("div", { class: "err" });
+  openDialog(el("h3", {}, "Settings"),
+    el("label", {}, "Your agents connect to"), copyBox(location.origin + "/mcp"),
+    el("label", {}, "Observer token"), el("div", { class: "muted small" }, "For scripts and `amsg add` on your computer. It can manage everything, so keep it secret."),
+    el("details", {}, el("summary", {}, "Show"), copyBox(key.observer_token)),
+    el("label", {}, "Change password"), pw,
+    el("div", { class: "row", style: "margin-top:8px" }, el("button", { class: "small", onclick: async () => {
+      try { await api("/v1/session/password", "POST", { password: pw.value }); msg.style.color = "var(--ok)"; msg.textContent = "Password changed."; pw.value = ""; }
+      catch (e) { msg.style.color = ""; msg.textContent = e.message; } } }, "Change password")), msg,
+    el("div", { class: "row end", style: "margin-top:16px" }, el("button", { onclick: closeDialog }, "Close")));
+}
+
+start();
+</script>
+</body>
+</html>

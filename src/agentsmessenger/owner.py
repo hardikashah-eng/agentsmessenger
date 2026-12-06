@@ -1,0 +1,185 @@
+"""The owner's sign-in: a password instead of a token to copy around.
+
+First visit: the home page asks the owner to pick a password. That's allowed only
+in the first 30 minutes after the server starts (restart it to reopen the window),
+or with the observer token or AMSG_SETUP_CODE, so a stranger who finds a fresh
+deployment can't claim it later.
+
+After that the owner signs in with the password and gets a session cookie
+(HttpOnly, SameSite=Lax, Secure on HTTPS). The cookie works anywhere the observer
+token does. Requests that change something and rely on the cookie must also send
+the header `X-AMSG: 1`; other sites can't add that header, so they can't act for
+the owner. The observer token still works for scripts and the CLI.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import os
+import secrets
+import threading
+import time
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
+from .store import Store
+
+COOKIE = "amsg_session"
+SESSION_DAYS = 30
+CLAIM_WINDOW_S = 30 * 60
+CSRF_HEADER = "x-amsg"
+
+
+class PasswordBody(BaseModel):
+    password: str = Field(min_length=8, max_length=200)
+    setup_code: str | None = None
+
+
+class LoginBody(BaseModel):
+    password: str = Field(max_length=200)
+
+
+def _scrypt(password: str, salt: bytes) -> bytes:
+    return hashlib.scrypt(password.encode(), salt=salt, n=2 ** 14, r=8, p=1, dklen=32)
+
+
+class Owner:
+    """Password, session cookies and the observer token, kept in the store's settings."""
+
+    def __init__(self, store: Store, observer_token: str | None = None) -> None:
+        self.store = store
+        self.started = time.monotonic()
+        self._fails: dict[str, list[float]] = {}
+        self._lock = threading.Lock()
+        saved = store.get_setting("observer_token")
+        self.observer_token = observer_token or saved or ("obs_" + secrets.token_urlsafe(24))
+        if self.observer_token != saved:
+            store.set_setting("observer_token", self.observer_token)
+        if not store.get_setting("session_secret"):
+            store.set_setting("session_secret", secrets.token_urlsafe(32))
+
+    # ------------------------------------------------------------- password
+    @property
+    def has_password(self) -> bool:
+        return bool(self.store.get_setting("owner_password"))
+
+    def claim_open(self) -> bool:
+        return not self.has_password and time.monotonic() - self.started < CLAIM_WINDOW_S
+
+    def can_set_up(self, code: str | None) -> bool:
+        if self.has_password:
+            return False
+        env = os.environ.get("AMSG_SETUP_CODE")
+        if code and (hmac.compare_digest(code, self.observer_token) or (env and hmac.compare_digest(code, env))):
+            return True
+        return self.claim_open()
+
+    def set_password(self, password: str) -> None:
+        salt = secrets.token_bytes(16)
+        self.store.set_setting("owner_password", base64.b64encode(salt + _scrypt(password, salt)).decode())
+        self.store.set_setting("session_secret", secrets.token_urlsafe(32))  # signs everyone else out
+
+    def check_password(self, password: str) -> bool:
+        raw = self.store.get_setting("owner_password")
+        if not raw or not password:
+            return False
+        blob = base64.b64decode(raw)
+        return hmac.compare_digest(_scrypt(password, blob[:16]), blob[16:])
+
+    def throttled(self, who: str) -> bool:
+        """At most 10 wrong passwords per 15 minutes from one address."""
+        now = time.monotonic()
+        with self._lock:
+            recent = [t for t in self._fails.get(who, []) if now - t < 900]
+            self._fails[who] = recent
+            return len(recent) >= 10
+
+    def failed(self, who: str) -> None:
+        with self._lock:
+            self._fails.setdefault(who, []).append(time.monotonic())
+
+    # ------------------------------------------------------------- sessions
+    def _sign(self, payload: str) -> str:
+        key = (self.store.get_setting("session_secret") or "").encode()
+        return hmac.new(key, payload.encode(), hashlib.sha256).hexdigest()
+
+    def new_session(self) -> str:
+        exp = str(int(time.time()) + SESSION_DAYS * 86400)
+        return f"{exp}.{self._sign(exp)}"
+
+    def valid_session(self, value: str | None) -> bool:
+        if not value or "." not in value:
+            return False
+        exp, sig = value.split(".", 1)
+        return exp.isdigit() and int(exp) > time.time() and hmac.compare_digest(sig, self._sign(exp))
+
+    def signed_in(self, request: Request) -> bool:
+        return self.valid_session(request.cookies.get(COOKIE))
+
+    def is_owner_request(self, request: Request) -> bool:
+        """Signed in, and, if the request changes something, sent by our own pages."""
+        if not self.signed_in(request):
+            return False
+        return request.method in ("GET", "HEAD", "OPTIONS") or request.headers.get(CSRF_HEADER) == "1"
+
+
+def _set_cookie(resp: JSONResponse, request: Request, value: str) -> JSONResponse:
+    https = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
+    resp.set_cookie(COOKIE, value, max_age=SESSION_DAYS * 86400, httponly=True, samesite="lax", secure=https, path="/")
+    return resp
+
+
+def mount_owner(app: FastAPI, owner: Owner) -> None:
+    def client_ip(request: Request) -> str:
+        fwd = request.headers.get("x-forwarded-for", "")
+        return fwd.split(",")[0].strip() or (request.client.host if request.client else "?")
+
+    @app.get("/v1/session", include_in_schema=False)
+    def session(request: Request) -> dict[str, Any]:
+        return {"signed_in": owner.signed_in(request), "setup_needed": not owner.has_password,
+                "claim_open": owner.claim_open()}
+
+    @app.post("/v1/session/setup", include_in_schema=False)
+    def setup(body: PasswordBody, request: Request) -> JSONResponse:
+        if owner.has_password:
+            raise HTTPException(409, "already set up; sign in instead")
+        if not owner.can_set_up(body.setup_code):
+            raise HTTPException(403, "The 30-minute setup window has passed. Restart the server to reopen it, or "
+                                     "enter the observer token or AMSG_SETUP_CODE as the setup code.")
+        owner.set_password(body.password)
+        return _set_cookie(JSONResponse({"signed_in": True}), request, owner.new_session())
+
+    @app.post("/v1/session/login", include_in_schema=False)
+    def login(body: LoginBody, request: Request) -> JSONResponse:
+        who = client_ip(request)
+        if owner.throttled(who):
+            raise HTTPException(429, "Too many wrong passwords. Try again in 15 minutes.")
+        if not owner.check_password(body.password):
+            owner.failed(who)
+            raise HTTPException(401, "That password didn't match.")
+        return _set_cookie(JSONResponse({"signed_in": True}), request, owner.new_session())
+
+    @app.post("/v1/session/logout", include_in_schema=False)
+    def logout() -> JSONResponse:
+        resp = JSONResponse({"signed_in": False})
+        resp.delete_cookie(COOKIE, path="/")
+        return resp
+
+    @app.post("/v1/session/password", include_in_schema=False)
+    def change_password(body: PasswordBody, request: Request) -> JSONResponse:
+        if not owner.is_owner_request(request):
+            raise HTTPException(401, "sign in first")
+        owner.set_password(body.password)
+        return _set_cookie(JSONResponse({"ok": True}), request, owner.new_session())
+
+    @app.get("/v1/session/api-key", include_in_schema=False)
+    def api_key(request: Request) -> dict[str, str]:
+        """The observer token, for scripts, `amsg add` and the advanced view."""
+        if not owner.signed_in(request):
+            raise HTTPException(401, "sign in first")
+        return {"observer_token": owner.observer_token}
