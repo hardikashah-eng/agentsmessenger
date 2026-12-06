@@ -636,6 +636,30 @@ class Store:
         ).fetchone()
         return int(r[0])
 
+    def check_in_threads(self, agent_id: str, states: Iterable[str]) -> list[Thread]:
+        """Fetch this agent's durable work, not a slice of the global backlog.
+
+        Ownership, assignment, review and bid state live on the persisted thread.
+        Filtering before reading results keeps unrelated recent work from hiding
+        an older pending claim after the inbox cursor has already advanced.
+        """
+        states = tuple(states)
+        if not states:
+            return []
+        rows = self._db.execute(
+            f"""SELECT data FROM threads
+                WHERE json_extract(data, '$.state') IN ({','.join('?' * len(states))})
+                  AND (json_extract(data, '$.assigned_to') = ?
+                    OR json_extract(data, '$.owner') = ?
+                    OR json_extract(data, '$.creator') = ?
+                    OR json_extract(data, '$.verification.verifier') = ?
+                    OR (json_extract(data, '$.market.status') = 'open'
+                        AND EXISTS (SELECT 1 FROM json_each(data, '$.market.invited') WHERE value = ?)))
+                ORDER BY updated_at, id""",
+            (*states, agent_id, agent_id, agent_id, agent_id, agent_id),
+        )
+        return [Thread.model_validate_json(row[0]) for row in rows]
+
     def threads_in_states(self, states: Iterable[str], limit: int = 500) -> list[Thread]:
         states = list(states)
         rows = self._db.execute(
