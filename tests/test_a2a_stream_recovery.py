@@ -77,3 +77,100 @@ def test_parser_rejects_mismatched_id_and_ignores_partial_event():
     assert not list(frames([f"data: {encoded}"], "r1"))
     with pytest.raises(ValueError, match="unexpected"):
         list(frames([f"data: {encoded}", ""], "r1"))
+
+
+def _sse(req, updates):
+    request_id = json.loads(req.content)["id"]
+    text = "".join(f"data: {json.dumps({'jsonrpc': '2.0', 'id': request_id, 'result': update})}\n\n"
+                   for update in updates)
+    return httpx.Response(200, text=text, headers={"content-type": "text/event-stream"})
+
+
+def _setup_proxy(local, peer):
+    caller = Client(http=local, token="test-obs")
+    caller.register("caller", [])
+    messenger = Client(http=local, token="test-obs")
+    messenger.register("proxy", ["research"], a2a_url=PEER)
+    request = caller.request("research", {"topic": "fixture"})
+    remote = A2AClient(PEER, http=httpx.Client(transport=httpx.MockTransport(peer)))
+    remote.card()
+    return messenger, remote, {"envelope": request}
+
+
+def test_legacy_stream_resubscribes_and_assembles_artifact_parts(tmp_path):
+    calls = []
+    first = {"kind": "text", "text": "first"}
+    second = {"kind": "text", "text": "second"}
+    task = {"id": "legacy-task", "kind": "task", "status": {"state": "working"}}
+
+    def peer(req):
+        if req.method == "GET":
+            return httpx.Response(200, json={"protocolVersion": "0.3.0", "capabilities": {"streaming": True}})
+        body = json.loads(req.content)
+        method = body["method"]
+        calls.append(method)
+        assert "A2A-Version" not in req.headers
+        if method == "message/stream":
+            msg = body["params"]["message"]
+            assert msg["kind"] == "message" and msg["role"] == "user" and msg["parts"][0]["kind"] == "data"
+            return _sse(req, [task])
+        assert body["params"]["id"] == "legacy-task"
+        if method == "tasks/get":
+            done = "tasks/resubscribe" in calls
+            # A legacy final task snapshot may omit artifact lists; preserve completed live artifacts.
+            value = {**task, "status": {"state": "completed"}} if done else task
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": value})
+        assert method == "tasks/resubscribe"
+        return _sse(req, [
+            task,
+            {"kind": "artifact-update", "taskId": "legacy-task",
+             "artifact": {"artifactId": "answer", "parts": [first]}, "append": False, "lastChunk": False},
+            {"kind": "artifact-update", "taskId": "legacy-task",
+             "artifact": {"artifactId": "answer", "parts": [second]}, "append": True, "lastChunk": True},
+            {"kind": "status-update", "taskId": "legacy-task", "status": {"state": "completed"}, "final": True},
+        ])
+
+    bus = Bus(Store(str(tmp_path / "amsg.db")), router=RouterConfig(verify=False))
+    with TestClient(create_app(bus, observer_token="test-obs", tick_seconds=0)) as local:
+        messenger, remote, delivery = _setup_proxy(local, peer)
+        A2AProxy(messenger, remote, poll_seconds=0).handle(delivery)
+        thread = delivery["envelope"]["thread_id"]
+        assert calls == ["message/stream", "tasks/get", "tasks/resubscribe", "tasks/get"]
+        assert messenger.thread(thread)["state"] == "done"
+        history = [d["envelope"] for d in messenger.messages(thread)]
+        assert [m["text"] for m in history if m["intent"] == "result"] == ["first\nsecond"]
+        assert sum(m["payload"].get("_a2a", {}).get("kind") == "task_artifact" for m in history) == 1
+
+
+@pytest.mark.parametrize("saved_marker", [False, True])
+def test_missing_task_id_requests_review_once_and_never_resends(tmp_path, saved_marker):
+    calls = []
+
+    def peer(req):
+        if req.method == "GET":
+            return httpx.Response(200, json={"capabilities": {"streaming": True}})
+        calls.append(json.loads(req.content)["method"])
+        raise httpx.ReadError("fixture disconnected before task identity", request=req)
+
+    bus = Bus(Store(str(tmp_path / "amsg.db")), router=RouterConfig(verify=False))
+    with TestClient(create_app(bus, observer_token="test-obs", tick_seconds=0)) as local:
+        messenger, remote, delivery = _setup_proxy(local, peer)
+        request = delivery["envelope"]
+        thread = request["thread_id"]
+        if saved_marker:
+            messenger.claim(thread)
+            messenger.set_state(thread, "working")
+            messenger.reply(request, "inform", {"_a2a": {"kind": "dispatching"}})
+        A2AProxy(messenger, remote, poll_seconds=0).handle(delivery)
+        assert messenger.thread(thread)["state"] == "waiting_human"
+        A2AProxy(messenger, remote, poll_seconds=0).handle(delivery)
+        resp = local.post(f"/v1/observe/threads/{thread}/messages", json={"text": "Investigating remote."},
+                          headers={"Authorization": "Bearer test-obs"})
+        assert resp.status_code == 201 and messenger.thread(thread)["state"] == "working"
+        A2AProxy(messenger, remote, poll_seconds=0).handle(delivery)
+        remote.streaming = False
+        A2AProxy(messenger, remote, poll_seconds=0).handle(delivery)
+        assert calls == ([] if saved_marker else ["message/stream"])
+        history = [d["envelope"] for d in messenger.messages(thread)]
+        reviews = [m["payload"]["_a2a"] for m in history if m["intent"] == "ask_human"]
+        assert reviews == [{"kind": "dispatch_unconfirmed"}]

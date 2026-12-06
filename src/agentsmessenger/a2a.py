@@ -370,11 +370,16 @@ class A2AProxy:
         tid = e["thread_id"]
         thread = self.messenger.thread(tid)
         own_id = self.messenger.me()["id"]
-        if thread.get("owner") not in (None, own_id) or thread.get("state") in {"done", "failed", "paused", "verifying"}:
+        if thread.get("owner") not in (None, own_id) or thread.get("state") in {"done", "failed", "paused", "verifying", "waiting_human"}:
             return
-        if self.remote.streaming:
-            self._handle_stream(e, own_id, thread)
-            return
+        if self.remote.streaming or thread.get("state") == "working":
+            try:
+                tags = self._previous_tags(tid, e["seq"], own_id)
+            except (MessengerError, ValueError):
+                return  # Do not dispatch without a readable attempt journal.
+            if self.remote.streaming or tags:
+                self._handle_stream(e, tags, thread)
+                return
         try:
             self.messenger.claim(tid)
             self.messenger.set_state(tid, "working")
@@ -402,12 +407,10 @@ class A2AProxy:
             except Exception:  # pylint: disable=broad-exception-caught  # best effort while already failing
                 pass
 
-    def _handle_stream(self, request: dict[str, Any], own_id: str, thread: dict[str, Any]) -> None:
+    def _handle_stream(self, request: dict[str, Any], tags: list[dict[str, Any]], thread: dict[str, Any]) -> None:
         tid, seq = request["thread_id"], request["seq"]
-        try:
-            tags = self._previous_tags(tid, seq, own_id)
-        except MessengerError:
-            return
+        if any(t.get("kind") == "dispatch_unconfirmed" for t in tags):
+            return  # The human has the handoff; redelivery is not authorization to resend.
         finished = next((t for t in tags if t.get("kind") == "bridge_finished"), None)
         if finished:
             if thread.get("state") == "working":
@@ -423,8 +426,12 @@ class A2AProxy:
             if thread.get("state") != "working":
                 self.messenger.set_state(tid, "working")
             if not task_id and not attempted:
-                self.messenger.reply(request, "inform", {"_a2a": {"kind": "dispatching"}},
-                                     idempotency_key=event_key(seq, "pending", "dispatching", ""))
+                nonce = uuid.uuid4().hex
+                marker = self.messenger.reply(request, "inform", {"_a2a": {"kind": "dispatching", "nonce": nonce}},
+                                              idempotency_key=event_key(seq, "pending", "dispatching", ""))
+                if marker["payload"]["_a2a"].get("nonce") != nonce:
+                    return  # Another handler won the durable dispatch reservation.
+                attempted = True
                 initial = self.remote.send_stream(request.get("payload") or {}, request.get("text"),
                                                   skill=(request.get("to") or {}).get("capability"),
                                                   message_id=event_key(seq, "pending", "dispatch", ""))
@@ -452,12 +459,23 @@ class A2AProxy:
             return  # A thread may have been paused or reassigned; don't force a local state change.
         except (httpx.HTTPError, ValueError, RuntimeError, KeyError, TypeError) as ex:
             # Do not publish arbitrary server text or re-dispatch a possibly accepted request.
-            try:
-                self.messenger.reply(request, "inform", {"_a2a": {"kind": "bridge_interrupted", "task_id": timeline.task_id}},
-                                     text=f"A2A bridge interrupted ({type(ex).__name__}); remote outcome is not confirmed.",
-                                     idempotency_key=event_key(seq, timeline.task_id or "pending", "interrupted", ""))
-            except MessengerError:
-                pass
+            self._report_interruption(request, timeline.task_id, attempted, type(ex).__name__)
+
+    def _report_interruption(self, request: dict[str, Any], task_id: str | None, attempted: bool, error: str) -> None:
+        seq = request["seq"]
+        try:
+            if attempted and not task_id:
+                self.messenger.reply(request, "ask_human", {"_a2a": {"kind": "dispatch_unconfirmed"}},
+                                     text="Remote A2A dispatch is unconfirmed and returned no task ID. "
+                                          "Check the remote before deciding whether to submit a new request. "
+                                          "This request will not be sent again automatically.",
+                                     idempotency_key=event_key(seq, "pending", "dispatch_unconfirmed", ""))
+            else:
+                self.messenger.reply(request, "inform", {"_a2a": {"kind": "bridge_interrupted", "task_id": task_id}},
+                                     text=f"A2A bridge interrupted ({error}); remote outcome is not confirmed.",
+                                     idempotency_key=event_key(seq, task_id or "pending", "interrupted", ""))
+        except MessengerError:
+            pass
 
     def _previous_tags(self, thread_id: str, seq: int, own_id: str) -> list[dict[str, Any]]:
         tags = []
