@@ -10,7 +10,7 @@ import sys
 from typing import Any, Callable
 
 from .client import Client, MessengerError
-from .onboard import KINDS, SKILLS, apply, card, setup, slug
+from .onboard import cloud_setup, KINDS, SKILLS, apply, card, setup, slug
 from .signing import generate_keypair
 
 DEFAULT_SKILLS = {"claude-code": ["coding"], "codex": ["coding"], "claude-desktop": ["writing", "research"],
@@ -86,7 +86,12 @@ def run_add(a: argparse.Namespace, ask: Callable[[str], str] = input) -> int:  #
         return 1
 
     url = (a.public_url or a.url).rstrip("/") if cloud else a.url
-    plan = setup(kind, url=url, name=name, token=out["token"], private_key=priv, caps=c["capabilities"], agent_card=c)
+    if cloud:
+        # A one-time connect link inside the prompt: the agent fetches its own token.
+        code = Client(a.url, token)._req("POST", f"/v1/observe/agents/{name}/pair")["code"]  # pylint: disable=protected-access
+        plan = cloud_setup(kind, url=url, name=name, pairing_code=code)
+    else:
+        plan = setup(kind, url=url, name=name, token=out["token"], private_key=priv, caps=c["capabilities"], agent_card=c)
     print(f"\n✓ {name} joined. It offers: {', '.join(c['capabilities'])}." +
           (" It checks in on a schedule, so the router holds work for it for up to an hour." if cloud
            else " Its messages are signed."))
@@ -95,8 +100,9 @@ def run_add(a: argparse.Namespace, ask: Callable[[str], str] = input) -> int:  #
     for step in plan["steps"]:
         print(f"  - {step}")
     if cloud:
-        print(f"\nIts token (shown once; keep it secret): {out['token']}")
-        print(f"\n{'Prompt for Muse' if kind == 'muse' else 'Standing instruction for the agent'}:\n\n{plan['snippet']}\n")
+        print(f"\nMCP address: {plan['mcp_url']}")
+        print(f"\n{'Prompt for Muse' if kind == 'muse' else 'Instruction for the agent'} (its connect link works once, "
+              f"for 15 minutes):\n\n{plan['snippet']}\n")
         return 0
     _finish(plan, kind, a, interactive, ask)
     return 0

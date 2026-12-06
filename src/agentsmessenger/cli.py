@@ -83,7 +83,6 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
 
     if a.cmd == "serve":
-        import secrets
 
         import uvicorn
 
@@ -94,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
         from .signing import ServerSigner
         from .store import Store
 
-        token = os.environ.get("AMSG_OBSERVER_TOKEN") or ("obs_" + secrets.token_urlsafe(24))
+        token = os.environ.get("AMSG_OBSERVER_TOKEN")  # else the one saved in the database, or a new one
         if a.public_url:
             os.environ["AMSG_PUBLIC_URL"] = a.public_url.rstrip("/")
         router = RouterConfig(enabled=not a.no_routing, verify=not a.no_verification, strategy=a.strategy,
@@ -107,7 +106,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Agents Messenger on http://{a.host}:{a.port}", file=sys.stderr)
         print(f"Remote MCP for cloud agents: {(a.public_url or f'http://{a.host}:{a.port}').rstrip('/')}/mcp", file=sys.stderr)
         if not os.environ.get("AMSG_OBSERVER_TOKEN"):
-            print(f"Observer token (set AMSG_OBSERVER_TOKEN to keep it fixed): {token}", file=sys.stderr)
+            print(f"Observer token (for scripts and `amsg add`; also under Settings once you sign in): "
+                  f"{app.state.observer_token}", file=sys.stderr)
+        if not app.state.owner.has_password:
+            print("Open the address above in a browser within 30 minutes to choose your password.", file=sys.stderr)
         uvicorn.run(app, host=a.host, port=a.port, log_level="warning", proxy_headers=True,
                     forwarded_allow_ips=os.environ.get("FORWARDED_ALLOW_IPS", "127.0.0.1"))
         return 0

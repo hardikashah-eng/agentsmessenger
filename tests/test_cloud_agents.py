@@ -67,7 +67,8 @@ def test_pickup_window_holds_work_for_scheduled_agents(world):
     app, _http, agent = world
     bus = app.state.bus
     asker = agent("asker")
-    agent("dots", ["research"], pickup_window_s=3600)
+    dots = agent("dots", ["research"], pickup_window_s=3600)
+    dots.me()  # it has connected at least once; never-connected agents don't get the long window
     req = asker.request("research", {"q": "x"}, subject="slow one")
     t = bus.store.get_thread(req["thread_id"])
     assert bus.store.get_agent(t.assigned_to).name == "dots"
@@ -291,3 +292,14 @@ def test_oauth_with_an_agent_token_and_confidential_client():
         tokens = http.post("/oauth/token", auth=(reg["client_id"], reg["client_secret"]),
                            data={"grant_type": "authorization_code", "code": code, "code_verifier": verifier}).json()
         assert Client(http=http, token=tokens["access_token"]).me()["name"] == "muse"
+
+
+def test_unfinished_cloud_agents_dont_get_work_while_others_can(world):
+    app, _http, agent = world
+    bus = app.state.bus
+    asker = agent("asker")
+    agent("new-dots", ["text.write"], pickup_window_s=3600)  # set up, never connected
+    writer = agent("writer", ["text.write"])
+    writer.me()
+    t = bus.store.get_thread(asker.request("text.write", {"q": "poem"})["thread_id"])
+    assert bus.store.get_agent(t.assigned_to).name == "writer"

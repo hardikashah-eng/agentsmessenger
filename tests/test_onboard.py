@@ -160,7 +160,8 @@ def test_amsg_add_cloud_agents(home, live, capsys):
     args = _args(url, kind="muse", name="My Muse", skill=["research"], public_url="https://amsg.example.com")
     assert wizard.run_add(args) == 0
     out = capsys.readouterr().out
-    assert "my-muse joined" in out and "https://amsg.example.com/mcp" in out and "secure credential flow" in out
+    assert "my-muse joined" in out and "https://amsg.example.com/mcp" in out
+    assert "https://amsg.example.com/v1/pair" in out and '"code": "amp_' in out  # Muse fetches its own token
     muse = bus.store.get_agent("my-muse")
     assert muse.public_key is None and muse.pickup_window_s == 3600 and muse.vendor == "meta"
     assert not (home / ".amsg" / "agents.json").exists()  # nothing written locally for cloud agents

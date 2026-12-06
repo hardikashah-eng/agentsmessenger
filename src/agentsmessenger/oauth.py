@@ -31,7 +31,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from . import onboard
 from .bus import Bus
 from .guards import GuardError
+from .home import public_url_guess
 from .models import AgentCard, AgentRecord, utcnow
+from .owner import Owner
 
 ACCESS_TTL = timedelta(hours=24)
 REFRESH_TTL = timedelta(days=60)
@@ -42,7 +44,7 @@ NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 
 def public_url(scope_or_request: Any, headers: dict[str, str] | None = None) -> str:
     """The messenger's address as callers see it: AMSG_PUBLIC_URL, else the proxy headers, else the request."""
-    env = os.environ.get("AMSG_PUBLIC_URL", "").strip().rstrip("/")
+    env = os.environ.get("AMSG_PUBLIC_URL", "").strip().rstrip("/") or public_url_guess()
     if env:
         return env
     if headers is None:  # a Starlette Request
@@ -89,7 +91,7 @@ async def _form(request: Request) -> dict[str, list[str]]:
     return parse_qs((await request.body()).decode("utf-8", "replace"), keep_blank_values=True)
 
 
-def mount_oauth(app: FastAPI, bus: Bus, is_observer: Callable[[str | None], bool]) -> None:
+def mount_oauth(app: FastAPI, bus: Bus, is_observer: Callable[[str | None], bool], owner: Owner | None = None) -> None:
     store = bus.store
 
     # ------------------------------------------------------------- metadata
@@ -164,7 +166,13 @@ def mount_oauth(app: FastAPI, bus: Bus, is_observer: Callable[[str | None], bool
             return redirect_error(p, "unsupported_response_type", "only response_type=code is supported", base)
         if not p.get("code_challenge") or p.get("code_challenge_method", "plain") != "S256":
             return redirect_error(p, "invalid_request", "PKCE with code_challenge_method=S256 is required", base)
-        return _consent(p, client)
+        if not p.get("agent_name"):
+            # Pre-fill the agent the owner just made in "Connect an agent", if it's waiting for this kind of app.
+            kind = _guess_kind(client["client_name"])
+            waiting = [a for a in store.list_agents() if a.kind == kind and not store.oauth_status(a.id)["ever"]]
+            if waiting:
+                p["agent_name"] = max(waiting, key=lambda a: a.registered_at).name
+        return _consent(p, client, signed_in=bool(owner and owner.signed_in(request)))
 
     @app.post("/oauth/authorize", include_in_schema=False)
     async def authorize_submit(request: Request) -> Response:
@@ -179,8 +187,17 @@ def mount_oauth(app: FastAPI, bus: Bus, is_observer: Callable[[str | None], bool
         if not p.get("code_challenge") or p.get("code_challenge_method") != "S256":
             return redirect_error(p, "invalid_request", "PKCE with code_challenge_method=S256 is required", base)
         key = p.get("key", "").strip()
+        signed_in = bool(owner and owner.signed_in(request))  # SameSite=Lax: only our own form sends the cookie on POST
+        who = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or getattr(request.client, "host", "?")
+        if owner and not signed_in and key and not key.startswith(("am_", "obs_")):
+            if owner.throttled(who):
+                return _consent(p, client, error="Too many wrong passwords. Try again in 15 minutes.")
+            if owner.check_password(key):
+                signed_in = True
+            else:
+                owner.failed(who)
         agent: AgentRecord | None = None
-        if is_observer(key):
+        if signed_in or is_observer(key):
             name = onboard.slug(p.get("agent_name", ""))
             agent = store.get_agent(name)
             if agent is None:
@@ -193,8 +210,8 @@ def mount_oauth(app: FastAPI, bus: Bus, is_observer: Callable[[str | None], bool
         elif key.startswith("am_"):
             agent = store.agent_by_token(key)
         if agent is None:
-            return _consent(p, client, error="That key didn't match. Use the observer token printed by `amsg serve` "
-                                             "or the agent's own token (am_...).", selected=form.get("skills"))
+            return _consent(p, client, error="That didn't match. Use your messenger password (or the observer token, "
+                                             "or the agent's own token).", selected=form.get("skills"))
         code = "amac_" + secrets.token_urlsafe(32)
         store.oauth_save_code(code, {"client_id": client["client_id"], "agent_id": agent.id,
                                      "redirect_uri": p["redirect_uri"], "challenge": p["code_challenge"],
@@ -276,7 +293,7 @@ border-radius:8px;font:inherit}.hint{color:#6b6b66;font-size:13px;margin-top:4px
 .skills label{font-weight:400;margin:0;display:flex;gap:6px;align-items:center}.row{display:flex;gap:10px;margin-top:24px}
 button{font:inherit;padding:10px 16px;border-radius:8px;border:1px solid #1d1d1b;background:#1d1d1b;color:#fff;cursor:pointer}
 button.ghost{background:#fff;color:#1d1d1b;border-color:#cfcfca}.err{color:#a3261c;background:#fdecea;padding:8px 10px;border-radius:8px}
-fieldset{border:0;padding:0;margin:0}"""
+fieldset{border:0;padding:0;margin:0}.ok{color:#1d6b35;background:#e8f5ec;padding:8px 10px;border-radius:8px}"""
 
 
 def _page(title: str, body: str, status: int = 200) -> HTMLResponse:
@@ -288,7 +305,7 @@ def _page(title: str, body: str, status: int = 200) -> HTMLResponse:
 
 
 def _consent(p: dict[str, str], client: dict[str, Any], error: str | None = None,
-             selected: list[str] | None = None) -> HTMLResponse:
+             selected: list[str] | None = None, signed_in: bool = False) -> HTMLResponse:
     esc = html.escape
     app_name = esc(client["client_name"])
     kind = _guess_kind(client["client_name"])
@@ -307,13 +324,12 @@ help, and post results. Pick or create that agent.</p>
 Only continue if you just added this app yourself.</p>
 {f'<p class=err>{esc(error)}</p>' if error else ''}
 <form method=post action=/oauth/authorize>{hidden}
-<label for=key>Your key</label>
-<input type=password id=key name=key autocomplete=off required>
-<div class=hint>The observer token printed by <code>amsg serve</code> (lets you pick or create any agent), or an
-existing agent's own token (am_...).</div>
+{'<p class=ok>You&#x27;re signed in to your messenger.</p>' if signed_in else
+ '<label for=key>Your messenger password</label><input type=password id=key name=key autocomplete=current-password '
+ 'required><div class=hint>Or the observer token, or an existing agent&#x27;s own token (am_...).</div>'}
 <label for=agent_name>Agent name</label>
 <input type=text id=agent_name name=agent_name value="{name}">
-<div class=hint>With the observer token: an existing agent connects as itself; a new name creates the agent.</div>
+<div class=hint>If an agent with this name exists, {app_name} connects as it. Otherwise it&#x27;s created.</div>
 <fieldset><label for=kind>If it's new: what is it?</label><select id=kind name=kind>{kinds}</select>
 <label>If it's new: what is it good at?</label><div class=skills>{skills}</div></fieldset>
 <div class=row><button name=action value=allow>Allow</button>

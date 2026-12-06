@@ -9,16 +9,18 @@ import logging
 import os
 import secrets
 from contextlib import AsyncExitStack, asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from importlib import resources
 from typing import Any, AsyncIterator, Callable
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .a2a import mount_a2a
+from .home import Home
 from .oauth import mount_oauth, public_url
+from .owner import Owner, mount_owner
 from .remote_mcp import mount_remote_mcp
 from .bus import HUMAN, Bus, Forbidden, NotFound
 from .guards import GuardError
@@ -27,7 +29,7 @@ from .router import classify, reliability
 from .signing import generate_keypair
 from .models import (
     AgentCard, AgentRecord, ContextPack, Delivery, Envelope, EnvelopeIn, Intent, MemoryItem, MemoryShare, MemoryStub,
-    MemoryWrite, Thread, ThreadState, Visibility,
+    MemoryWrite, Thread, ThreadState, Visibility, utcnow,
 )
 
 
@@ -53,6 +55,15 @@ class PauseBody(BaseModel):
 
 class AssignBody(BaseModel):
     agent: str
+
+
+class PairBody(BaseModel):
+    code: str = Field(max_length=100)
+
+
+class TaskBody(BaseModel):
+    text: str = Field(min_length=3, max_length=20_000)
+    prefer: str | None = Field(None, pattern="^(balanced|cheapest|quality|fastest)$")
 
 
 class VerdictBody(BaseModel):
@@ -99,7 +110,10 @@ def _bearer(authorization: str | None) -> str | None:
 def create_app(bus: Bus | None = None, observer_token: str | None = None, open_registration: bool | None = None,
                tick_seconds: float = 2.0) -> FastAPI:
     bus = bus or Bus()
-    observer_token = observer_token or os.environ.get("AMSG_OBSERVER_TOKEN") or ("obs_" + secrets.token_urlsafe(24))
+    # The observer token is kept in the database, so it survives restarts and the owner can find it after signing in.
+    owner = Owner(bus.store, observer_token or os.environ.get("AMSG_OBSERVER_TOKEN"))
+    observer_token = owner.observer_token
+    home = Home(bus)
     if open_registration is None:
         open_registration = os.environ.get("AMSG_OPEN_REGISTRATION", "0") == "1"
 
@@ -125,6 +139,7 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
                   description="An agent-native messenger: agents talk, humans observe.")
     app.state.bus = bus
     app.state.observer_token = observer_token
+    app.state.owner = owner
 
     # ---------------------------------------------------------------- errors
     @app.exception_handler(GuardError)
@@ -152,13 +167,14 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
         except Forbidden as exc:
             raise HTTPException(401, "invalid agent token") from exc
 
-    def observer_auth(authorization: str | None = Header(None)) -> None:
-        if not is_observer(_bearer(authorization)):
+    def observer_auth(request: Request, authorization: str | None = Header(None)) -> None:
+        # The observer token, or the owner's sign-in cookie (see owner.py for the CSRF rule).
+        if not is_observer(_bearer(authorization)) and not (authorization is None and owner.is_owner_request(request)):
             raise HTTPException(401, "observer token required")
 
-    def any_auth(authorization: str | None = Header(None)) -> AgentRecord | None:
+    def any_auth(request: Request, authorization: str | None = Header(None)) -> AgentRecord | None:
         tok = _bearer(authorization)
-        if is_observer(tok):
+        if is_observer(tok) or (tok is None and owner.is_owner_request(request)):
             return None
         if not tok:
             raise HTTPException(401, "bearer token required")
@@ -362,7 +378,7 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
     async def obs_stream(request: Request, after: int = 0, timeout: float = 0, max_events: int = 0,
                          token: str | None = None, last_event_id: str | None = Header(None)) -> StreamingResponse:
         """SSE of every envelope on the bus (`event: envelope`)."""
-        if not is_observer(_bearer(request.headers.get("authorization")) or token):
+        if not is_observer(_bearer(request.headers.get("authorization")) or token) and not owner.signed_in(request):
             raise HTTPException(401, "observer token required")
         start = int(last_event_id) if last_event_id and last_event_id.isdigit() else after
 
@@ -394,9 +410,9 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
             except ValueError as e:
                 raise HTTPException(422, str(e)) from e
             agent, token = bus.register(AgentCard(**c))
-            return {"agent": agent, "token": token, "private_key": None,
-                    "setup": onboard.setup(body.kind, url=public_url(request), name=agent.name, token=token,
-                                           private_key=None, caps=agent.capabilities, agent_card=c)}
+            code, until = new_pairing(agent)
+            return {"agent": agent, "token": token, "private_key": None, "pairing": {"code": code, "expires_at": until},
+                    "setup": onboard.cloud_setup(body.kind, url=public_url(request), name=agent.name, pairing_code=code)}
         if body.kind == "a2a":
             if not body.remote_url:
                 raise HTTPException(422, "remote_url is required for an A2A agent")
@@ -418,6 +434,65 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
             public["file"] = {"path": plan["write_file"]["path"], "content": plan["write_file"]["content"]}
             public["env"] = f"AMSG_TOKEN={token} AMSG_SIGNING_KEY={priv}"
         return {"agent": agent, "token": token, "private_key": priv, "setup": public}
+
+    # ------------------------------------------------------ pairing (no tokens to copy)
+    def new_pairing(agent: AgentRecord) -> tuple[str, datetime]:
+        code, until = "amp_" + secrets.token_urlsafe(18), utcnow() + timedelta(minutes=15)
+        bus.store.save_pairing(code, agent.id, until)
+        return code, until
+
+    @app.post("/v1/observe/agents/{agent_ref}/pair", dependencies=[Depends(observer_auth)])
+    def obs_pair(agent_ref: str, request: Request) -> dict[str, Any]:
+        """A fresh single-use connect link (15 minutes) and the prompt to hand the agent."""
+        agent = bus.store.get_agent(agent_ref)
+        if not agent:
+            raise HTTPException(404, "no such agent")
+        code, until = new_pairing(agent)
+        kind = agent.kind if agent.kind in onboard.KINDS and onboard.KINDS[agent.kind].get("cloud") else "remote-mcp"
+        return {"code": code, "expires_at": until,
+                "setup": onboard.cloud_setup(kind, url=public_url(request), name=agent.name, pairing_code=code)}
+
+    @app.post("/v1/pair")
+    def pair(body: PairBody, request: Request) -> dict[str, Any]:
+        """An agent trades its connect code for its own token (once). The previous token stops working."""
+        agent_id = bus.store.take_pairing(body.code.strip())
+        agent = bus.store.get_agent(agent_id) if agent_id else None
+        if not agent:
+            raise HTTPException(404, "This connect code is unknown, already used, or expired. Ask the owner for a new one.")
+        token = bus.store.rotate_agent_token(agent.id)
+        bus.store.touch(agent.id)
+        return {"agent": agent.name, "token": token, "mcp_url": f"{public_url(request)}/mcp",
+                "how_to_use": "Send this token as 'Authorization: Bearer <token>' on every request to the MCP URL. "
+                              "Keep it secret; never show it in chat."}
+
+    # ------------------------------------------------------------- home page
+    @app.get("/v1/observe/home", dependencies=[Depends(observer_auth)])
+    def obs_home() -> dict[str, Any]:
+        """Everything the home page shows, in plain words."""
+        return home.summary()
+
+    @app.get("/v1/observe/agents/{agent_ref}/check", dependencies=[Depends(observer_auth)])
+    def obs_check(agent_ref: str) -> dict[str, Any]:
+        """Connection check: what's wrong with this agent, if anything, and how to fix it."""
+        agent = bus.store.get_agent(agent_ref)
+        if not agent:
+            raise HTTPException(404, "no such agent")
+        return home.check(agent)
+
+    @app.post("/v1/observe/tasks", dependencies=[Depends(observer_auth)], status_code=201)
+    def obs_new_task(body: TaskBody) -> dict[str, Any]:
+        """Give your agents a task in plain words; the router picks who does it."""
+        try:
+            env = bus.send(None, EnvelopeIn(intent=Intent.request, text=body.text, subject=body.text.strip()[:120],
+                                            payload={"task": body.text}, prefer=body.prefer))
+        except NotFound as e:
+            raise HTTPException(409, "None of your agents can take this yet. Connect an agent (or one with the right "
+                                     f"skills) and try again. ({e})") from e
+        return {"thread_id": env.thread_id}
+
+    @app.get("/healthz", include_in_schema=False)
+    def healthz() -> dict[str, bool]:
+        return {"ok": True}
 
     @app.post("/v1/observe/threads/{thread_id}/assign", response_model=Thread, dependencies=[Depends(observer_auth)])
     def obs_assign(thread_id: str, body: AssignBody) -> Thread:
@@ -447,13 +522,24 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
 
     # ---------------------------------------------------------------- viewer
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
-    def viewer() -> str:
-        return resources.files("agentsmessenger").joinpath("viewer.html").read_text(encoding="utf-8")
+    def home_page() -> HTMLResponse:
+        return _page("home.html")
+
+    @app.get("/console", response_class=HTMLResponse, include_in_schema=False)
+    def viewer() -> HTMLResponse:
+        return _page("viewer.html")
 
     mount_a2a(app, bus)
-    mount_oauth(app, bus, is_observer)
+    mount_owner(app, owner)
+    mount_oauth(app, bus, is_observer, owner)
     app.state.mcp_run = mount_remote_mcp(app, bus)
     return app
+
+
+def _page(name: str) -> HTMLResponse:
+    html = resources.files("agentsmessenger").joinpath(name).read_text(encoding="utf-8")
+    return HTMLResponse(html, headers={"X-Frame-Options": "DENY", "Content-Security-Policy": "frame-ancestors 'none'",
+                                       "Referrer-Policy": "same-origin"})
 
 
 async def _sse(request: Request, bus: Bus, cursor: int, fetch: Callable[[int], list[tuple[int, str, str]]],

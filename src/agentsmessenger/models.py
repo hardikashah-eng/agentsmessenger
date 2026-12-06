@@ -75,6 +75,8 @@ class AgentCard(BaseModel):
     a2a_url: str | None = Field(None, description="for proxy agents: the remote A2A endpoint they forward to")
     eta_hint_s: float | None = Field(None, ge=0, description="typical wall-clock seconds per request (instant awards)")
     tokens_hint: int | None = Field(None, ge=0, description="typical tokens per request (instant awards)")
+    kind: str | None = Field(None, max_length=40, description="how it was added (muse, dots, claude-code, ...); "
+                                                                  "used for setup help and connection checks")
     pickup_window_s: float | None = Field(None, ge=0, le=7 * 86400,
                                           description="how long this agent may take to pick up assigned work or answer a "
                                                       "review before it goes to someone else; set it for agents that check "
