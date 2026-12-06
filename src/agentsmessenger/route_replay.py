@@ -23,7 +23,9 @@ def _number(x: Any, low: float, high: float = math.inf) -> bool:
 def _pickup(assignment: str, claim: str | None) -> float | None:
     if not claim:
         return None
-    delta = (datetime.fromisoformat(claim) - datetime.fromisoformat(assignment)).total_seconds()
+    # Python 3.10's fromisoformat does not accept the UTC suffix emitted by Pydantic.
+    start, end = (datetime.fromisoformat(v[:-1] + "+00:00" if v.endswith("Z") else v) for v in (assignment, claim))
+    delta = (end - start).total_seconds()
     return delta if delta >= 0 else None
 
 
@@ -78,11 +80,13 @@ def _choose(row: dict[str, Any], strategy: str) -> tuple[str, bool]:
     ranked = []
     for offer in offers:
         memo = offer.get("replay") or {}
+        if not isinstance(memo, dict):
+            raise ValueError(f"invalid replay metadata in route {row['id']!r}")
         cost = memo.get("effective_cost", offer.get("price_usd"))
         cost = fallback if cost is None else cost
         chance = memo.get("pass_chance", offer.get("chance"))
         eta_c = offer.get("credible_eta_s")
-        ratio = memo.get("eta_ratio", (eta_c / typical if eta_c else 1.25) if typical else 1.0)
+        ratio = memo.get("eta_ratio", (eta_c / typical if _number(eta_c, 1e-12) else 1.25) if typical else 1.0)
         load, online, exact = offer.get("load", 0), offer.get("online", False), memo.get("exact", row.get("exact", False))
         if not _number(cost, 0) or not _number(chance, 1e-12, 1) or not _number(ratio, 1e-12) or not _number(load, 0):
             raise ValueError(f"invalid ranking features in route {row['id']!r}")
