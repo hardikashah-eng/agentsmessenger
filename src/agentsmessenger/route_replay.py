@@ -13,7 +13,8 @@ from typing import Any
 
 from .market import worker_value
 
-POLICIES = ("cheapest", "quality")
+BASELINE = "balanced"
+POLICIES = (BASELINE, "cheapest", "quality")
 
 
 def _number(x: Any, low: float, high: float = math.inf) -> bool:
@@ -105,12 +106,23 @@ def _metrics(samples: list[dict[str, Any]]) -> dict[str, Any]:
             "pickup_samples": len(pickup), "mean_pickup_seconds": statistics.mean(pickup) if pickup else None}
 
 
+def _common_outcomes(observed: dict[str, Any], cohort: Any) -> dict[str, Any]:
+    return {
+        k: observed.get(k) if all(test(o.get(k)) for o in cohort) else None
+        for k, test in (("approved", lambda x: isinstance(x, bool)),
+                        ("cost_usd", lambda x: _number(x, 0)), ("pickup_s", lambda x: _number(x, 0)))
+    }
+
+
 def replay_routes(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Rank saved features; report common-support outcomes separately from arm-specific observations."""
     if not isinstance(rows, list):
         raise ValueError("input must be an array of route snapshots")
     all_samples: dict[str, list[dict[str, Any]]] = {k: [] for k in POLICIES}
     paired_samples: dict[str, list[dict[str, Any]]] = {k: [] for k in POLICIES}
+    baseline_pairs: dict[str, dict[str, list[dict[str, Any]]]] = {
+        k: {BASELINE: [], k: []} for k in POLICIES if k != BASELINE
+    }
     decisions, seen = [], set()
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get("id"), str) or row["id"] in seen:
@@ -122,7 +134,7 @@ def replay_routes(rows: list[dict[str, Any]]) -> dict[str, Any]:
             raise ValueError(f"route {row['id']!r} needs candidate offers and an optional outcome map")
         if len({o["agent"] for o in offers}) != len(offers):
             raise ValueError(f"duplicate agents in route {row['id']!r}")
-        selections, both, approximate = {}, {}, False
+        selections, observed, approximate = {}, {}, False
         for strategy in POLICIES:
             pick, approx = _choose(row, strategy)
             approximate |= approx
@@ -131,18 +143,22 @@ def replay_routes(rows: list[dict[str, Any]]) -> dict[str, Any]:
             if not isinstance(obs, dict):
                 raise ValueError("an outcome must be an object")
             all_samples[strategy].append(obs)
-            both[strategy] = obs
+            observed[strategy] = obs
         # Compare each metric only on the same rows. Approvals, cost and pickup can
         # have different support; never turn missing evidence into a rejection or zero cost.
-        for strategy, obs in both.items():
-            paired_samples[strategy].append({
-                k: obs.get(k) if all(test(o.get(k)) for o in both.values()) else None
-                for k, test in (("approved", lambda x: isinstance(x, bool)),
-                                ("cost_usd", lambda x: _number(x, 0)), ("pickup_s", lambda x: _number(x, 0)))
-            })
+        for strategy, obs in observed.items():
+            paired_samples[strategy].append(_common_outcomes(obs, observed.values()))
+        # A baseline comparison should not lose coverage just because a third policy selected an unobserved worker.
+        for alternative, samples in baseline_pairs.items():
+            cohort = [observed[BASELINE], observed[alternative]]
+            for strategy in samples:
+                samples[strategy].append(_common_outcomes(observed[strategy], cohort))
         decisions.append({"id": row["id"], "selections": selections, "approximate_features": approximate,
                           "snapshot_scope": row.get("snapshot_scope", "supplied_offers")})
     return {"routes": len(decisions), "different_choices": sum(len(set(d["selections"].values())) > 1 for d in decisions),
+            "baseline": BASELINE,
+            "baseline_comparisons": {k: {p: _metrics(rows) for p, rows in pairs.items()}
+                                     for k, pairs in baseline_pairs.items()},
             "policies": {k: _metrics(all_samples[k]) for k in POLICIES},
             "paired_policies": {k: _metrics(paired_samples[k]) for k in POLICIES}, "decisions": decisions,
             "limitations": ["Offline ranking of saved candidates; no exploration, reassignments or live actions.",

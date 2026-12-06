@@ -70,3 +70,22 @@ def test_invalid_or_duplicate_routes_fail_closed(tmp_path):
         replay_routes([{"id": "r", "offers": [dict(_offers()[0], chance=0)]}])
     with pytest.raises(ValueError, match="limit"):
         load_routes(str(tmp_path / "does-not-exist"), 0)
+
+
+def test_balanced_baseline_uses_pairwise_common_support():
+    offers = [
+        {"agent": "cheap", "price_usd": 1, "chance": 0.25, "online": True},
+        {"agent": "balanced", "price_usd": 2, "chance": 0.65, "online": True},
+        {"agent": "quality", "price_usd": 4, "chance": 0.95, "online": True},
+    ]
+    report = replay_routes([{"id": "paired", "offers": offers, "outcomes": {
+        "balanced": {"approved": True}, "cheap": {"approved": False}
+    }}])
+    assert report["baseline"] == "balanced"
+    assert report["decisions"][0]["selections"] == {
+        "balanced": "balanced", "cheapest": "cheap", "quality": "quality"
+    }
+    assert report["baseline_comparisons"]["cheapest"]["balanced"]["approval_samples"] == 1
+    assert report["baseline_comparisons"]["cheapest"]["balanced"]["approved_result_rate"] == 1
+    assert report["baseline_comparisons"]["quality"]["balanced"]["approval_samples"] == 0
+    assert report["paired_policies"]["balanced"]["approval_samples"] == 0
