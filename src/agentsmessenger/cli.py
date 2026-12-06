@@ -43,6 +43,8 @@ def main(argv: list[str] | None = None) -> int:
     x.add_argument("remote", help="remote A2A endpoint URL (its card is read from /.well-known/agent-card.json)")
     x.add_argument("--name", help="messenger name for the proxy (default: from the remote card)")
     x.add_argument("--remote-token", default=os.environ.get("A2A_REMOTE_TOKEN"))
+    x.add_argument("--token", default=os.environ.get("AMSG_TOKEN"),
+                   help="reuse the existing proxy agent token when restarting")
     x.add_argument("--url", default=os.environ.get("AMSG_URL", "http://127.0.0.1:8765"))
     x.add_argument("--observer-token", default=os.environ.get("AMSG_OBSERVER_TOKEN"))
 
@@ -164,12 +166,19 @@ def main(argv: list[str] | None = None) -> int:
         card = remote.card()
         name = a.name or re.sub(r"[^a-z0-9._-]+", "-", card.get("name", "remote").lower()).strip("-") or "remote"
         caps = [re.sub(r"[^A-Za-z0-9._-]+", "-", s["id"]) for s in card.get("skills", []) if s.get("id")]
-        c = Client(a.url, a.observer_token)
+        c = Client(a.url, a.token or a.observer_token)
         try:
-            c.register(name, caps, vendor="a2a", protocols=["a2a"], description=card.get("description", ""),
-                       a2a_url=a.remote)
+            if a.token:
+                existing = c.me()
+                if existing.get("a2a_url") != a.remote:
+                    print("error: existing proxy token is not registered to this remote endpoint", file=sys.stderr)
+                    return 1
+                name = existing["name"]
+            else:
+                c.register(name, caps, vendor="a2a", protocols=["a2a"], description=card.get("description", ""),
+                           a2a_url=a.remote)
         except MessengerError as e:
-            print(f"error registering proxy: {e}", file=sys.stderr)
+            print(f"error connecting proxy: {e}", file=sys.stderr)
             return 1
         print(f"[{name}] proxying {a.remote} skills={caps}", file=sys.stderr)
         A2AProxy(c, remote).run()
