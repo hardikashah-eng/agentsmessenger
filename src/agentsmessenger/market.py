@@ -51,6 +51,14 @@ T = {"cheapest": 0.1, "balanced": 0.3, "quality": 0.2, "fastest": 1.0}  # weight
 PADDED = 1 / 3  # finishing in under a third of the ETA means the estimate was padded
 
 
+def worker_value(*, cost: float, pass_chance: float, load: int, online: bool, exact: bool,
+                 eta_ratio: float, strategy: str | None) -> float:
+    """Shared ranking formula for live assignment and offline decision replay."""
+    value = cost / pass_chance ** K.get(strategy or "balanced", 1.0)
+    value *= (1 + 0.15 * load) * (1.0 if online else 1.25) * (0.95 if exact else 1.0)
+    return value * eta_ratio ** T.get(strategy or "balanced", 0.3)
+
+
 @dataclass
 class MarketConfig:
     mode: str = "instant"            # default for requests that don't say: instant | auction
@@ -106,8 +114,6 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
     def rank_workers(self, offers: list[dict[str, Any]], kind: str, strategy: str | None,
                      budget: float | None = None, explore: bool = True) -> list[dict[str, Any]]:
         """offers: {"agent": AgentRecord, "capability", "price_usd", "eta_s"?}. Best (lowest value) first."""
-        k = K.get(strategy or "balanced", 1.0)
-        t_w = T.get(strategy or "balanced", 0.3)
         now = utcnow()
         known = [o["price_usd"] for o in offers if o.get("price_usd") is not None]
         fallback = statistics.median(known) if known else 1.0
@@ -124,17 +130,19 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
             p = chance(rep)
             load = self.store.load(a.id)
             online = self.is_online(a, now)
-            value = (price if price is not None else fallback) / (p ** k)
-            value *= (1 + 0.15 * load) * (1.0 if online else 1.25) * (0.95 if o.get("exact") else 1.0)
             eta_c = credible.get(a.id)
-            if typical:  # no ETA while others give one counts as slower than typical
-                value *= ((eta_c if eta_c else 1.25 * typical) / typical) ** t_w
+            effective_cost = price if price is not None else fallback
+            eta_ratio = (eta_c / typical if eta_c else 1.25) if typical else 1.0
+            exact = bool(o.get("exact"))
+            value = worker_value(cost=effective_cost, pass_chance=p, load=load, online=online, exact=exact,
+                                 eta_ratio=eta_ratio, strategy=strategy)
             out.append({"agent": a.id, "name": a.name, "vendor": a.vendor, "capability": o["capability"],
                         "price_usd": price, "eta_s": o.get("eta_s"), "tokens_est": o.get("tokens_est"),
                         "eta_slip": round(slips[a.id], 2), "credible_eta_s": round(eta_c, 1) if eta_c else None,
                         "chance": round(p, 3), "rating": stars(p), "traits": self.traits(a.id),
                         "tasks": rep["tasks"], "new": rep["tasks"] < self.market.probation_tasks,
-                        "value_usd": round(value, 6), "online": online, "load": load})
+                        "value_usd": round(value, 6), "online": online, "load": load,
+                        "replay": {"effective_cost": effective_cost, "pass_chance": p, "eta_ratio": eta_ratio, "exact": exact}})
         out.sort(key=lambda c: (c["value_usd"], -c["chance"], c["name"]))
         if explore and len(out) > 1 and not out[0]["new"] and self.market.explore_rate > 0 \
                 and self._rng.random() < self.market.explore_rate:

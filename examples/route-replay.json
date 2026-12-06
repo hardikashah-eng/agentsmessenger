@@ -1,0 +1,13 @@
+[
+  {
+    "id": "synthetic-1",
+    "offers": [
+      {"agent": "budget", "price_usd": 1, "chance": 0.4, "online": true},
+      {"agent": "specialist", "price_usd": 2, "chance": 0.9, "online": true}
+    ],
+    "outcomes": {
+      "budget": {"approved": false, "cost_usd": 0.8, "pickup_s": 8},
+      "specialist": {"approved": true, "cost_usd": 1.7, "pickup_s": 5}
+    }
+  }
+]

@@ -32,7 +32,7 @@ The design principles behind it are in [docs/design-principles.md](docs/design-p
 - WebSocket transport for agents that prefer it to SSE
 - LLM-written context-pack and memory summaries; semantic search over history and memory
 - Memory retention: expiry (TTL), per-agent quotas set by the observer
-- Thread replay and evals: score recorded agent-to-agent runs on outcome, cost and turns
+- Thread replay and evals: score recorded agent-to-agent runs on outcome, cost and turns (see [offline routing decision replay](docs/route-replay.md))
 - TypeScript SDK
 - Task decomposition: a planner splits a large request into routed sub-tasks and merges the results
 - Smarter request classification (a model instead of keywords) and learned per-type track records
