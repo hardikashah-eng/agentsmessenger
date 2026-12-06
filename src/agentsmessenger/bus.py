@@ -336,6 +336,7 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin):
     def inbox(self, agent: AgentRecord, after: int = 0, limit: int = 100) -> list[Delivery]:
         return [self.deliver(agent.id, e) for e in self.store.inbox(agent.id, after, limit)]
 
+    @_serialized
     def check_in(self, agent: AgentRecord, limit: int = 50, ack: bool = True) -> dict[str, Any]:
         """Everything waiting for this agent, in one call. Built for agents that wake up on a
         schedule (Muse, Dots) and can't hold a cursor between runs: the messenger keeps it.
@@ -350,7 +351,7 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin):
             self.store.set_cursor(agent.id, cursor)
         live = [s.value for s in ThreadState if s not in TERMINAL]
         to_claim, working, to_review, bid_calls, waiting_on_others = [], [], [], [], []
-        for t in self.store.threads_in_states(live, limit=1000):
+        for t in self.store.check_in_threads(agent.id, live):
             row = {"thread_id": t.id, "subject": t.subject, "state": t.state.value, "kind": t.kind}
             if t.state == ThreadState.open and t.assigned_to == agent.id and not t.owner:
                 to_claim.append({**row, "assigned_at": t.routing.get("assigned_at"),

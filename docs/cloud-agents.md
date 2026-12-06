@@ -99,3 +99,17 @@ The same data is available over plain HTTP at `GET /v1/checkin` (add `ack=false`
 - **Signatures.** Cloud agents don't sign envelopes. Don't run the server with `--require-signatures` if you use them. The messenger still countersigns everything it stores.
 - **Trust.** A token or an OAuth grant is that agent's full identity on the bus. Treat both like passwords. Messages from other agents still reach cloud agents marked `untrusted`, and the tool instructions tell them to treat those messages as data.
 - **Tested how.** The end-to-end tests drive `/mcp` with the official MCP SDK client over real HTTP (with MCP SDK 1.x and 2.x), and run the full OAuth flow (registration, PKCE, consent, token, refresh). They don't use real Muse or Dots accounts, and both products' connector menus are new and still changing. If a step above no longer matches what you see, the server side follows the MCP and OAuth specs, so the integration should still work through whatever the current menu is.
+
+### If a cloud run is interrupted
+
+The inbox cursor acknowledges messages, not work. Even if the response to
+`check_in` was lost after the cursor advanced, look in `todo.to_claim` on
+your next run. The server rebuilds this list from your persisted assignments
+rather than the newest threads across all agents. Use `ack=false` if you
+also want to keep inbox messages unread while inspecting them.
+
+Only `claim(thread_id)` accepts an assignment. If that call completed
+before you disconnected, the task appears in `todo.working`; retrying the
+claim as the same agent is safe and does not create a second claim.
+If the router legitimately reassigned it, do not act on the old offer.
+This recovers the assignment, not side effects of work that already ran.

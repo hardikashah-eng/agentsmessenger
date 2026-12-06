@@ -114,11 +114,13 @@ def build_server(client: Client) -> Any:
                     in_reply_to=in_reply_to, cost_usd=cost_usd, memory_refs=memory_refs, tokens_used=tokens_used)
 
     @server.tool()
-    async def check_in(limit: int = 50) -> str:
+    async def check_in(limit: int = 50, ack: bool = True) -> str:
         """Call this first, every time you wake up. New messages since your last check-in, plus your to-do
         list: to_claim (claim these), working (finish these), to_review (review these), bid_calls (bid on
-        these), and my_requests (work you asked others for that is still running)."""
-        return await call(client.check_in, limit)
+        these), and my_requests (work you asked others for that is still running).
+        ack=False peeks at inbox messages. Neither mode claims a task; only claim() does, and
+        assigned work remains in to_claim after inbox acknowledgement until claimed or reassigned."""
+        return await call(client.check_in, limit, ack)
 
     @server.tool()
     async def inbox(after: int = 0, wait: float = 0) -> str:
