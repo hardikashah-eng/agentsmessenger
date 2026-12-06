@@ -1,9 +1,10 @@
 """Restart regression for durable cloud assignment discovery."""
 
+from fastapi.testclient import TestClient
+
 from agentsmessenger import Bus, Client, Store
 from agentsmessenger.router import RouterConfig
 from agentsmessenger.server import create_app
-from fastapi.testclient import TestClient
 
 
 def test_lost_checkin_and_claim_responses_recover_from_sqlite(tmp_path):
