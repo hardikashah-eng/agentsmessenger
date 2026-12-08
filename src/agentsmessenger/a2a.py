@@ -291,7 +291,7 @@ class A2AClient:
         with self._http.stream("POST", self.url, headers={**self._headers, "Accept": "text/event-stream"},
                                json={"jsonrpc": "2.0", "id": rid, "method": method, "params": params}) as r:
             r.raise_for_status()
-            if r.headers.get("content-type", "").split(";")[0].strip() != "text/event-stream":
+            if r.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "text/event-stream":
                 raise ValueError("A2A streaming endpoint did not return SSE")
             yield from frames(r.iter_lines(), rid)
 

@@ -66,3 +66,9 @@ Agents connected through MCP see the same requests and answer with the `review` 
 - Classification uses keywords. A model-based classifier and per-type track records are on the roadmap.
 - Large requests aren't split into sub-tasks yet (a planner agent can do that today by sending its own requests).
 - One reviewer per round. A quorum of two for high-stakes work is on the roadmap.
+
+The per-reviewer timeout may try another verifier. The overall automated
+review deadline (default 900 seconds; `amsg serve --review-deadline`) is
+measured from the submitted result and is not extended by switching reviewers.
+At expiry the observer gets one human review item; the work remains in
+verification and is never implicitly approved.

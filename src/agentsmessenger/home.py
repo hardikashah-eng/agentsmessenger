@@ -70,6 +70,8 @@ class Home:
         if st in (ThreadState.claimed, ThreadState.working):
             return f"{self._name(t.owner)} is working on it"
         if st == ThreadState.verifying:
+            if t.verification.get("handoff_reason") == "review_deadline":
+                return "Work submitted; review deadline passed. Waiting for you to verify."
             v = t.verification.get("verifier")
             return "Waiting for you to check the result" if v in (None, HUMAN) else \
                 f"{self._name(t.owner)} finished; {self._name(v)} is checking it"

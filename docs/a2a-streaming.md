@@ -21,3 +21,7 @@ original request again, even after a human replies. Check the remote side before
 deciding whether to submit a new request.
 This is not a promise of exactly-once execution by the remote peer. Result
 review and state transitions remain under the normal Messenger rules.
+
+The client accepts legacy v0.3 artifact update frames with or without the
+`kind` discriminator. Only a complete artifact is published, and the HTTP
+response must declare the exact `text/event-stream` media type.
