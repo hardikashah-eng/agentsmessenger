@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from agentsmessenger import Bus, Client, MessengerError, Store
 from agentsmessenger.agent import Agent, Result, Verdict
 from agentsmessenger.market import MarketConfig
-from agentsmessenger.models import utcnow
+from agentsmessenger.models import AgentCard, utcnow
 from agentsmessenger.router import RouterConfig
 from agentsmessenger.server import create_app
 
@@ -104,6 +104,22 @@ def test_sealed_auction_awards_best_value_not_lowest_price(env):
     assert seen["solid"] == 0.02 and seen["middle"] is None    # losers' prices stay sealed
     assert status(middle.bid, tid, 0.001) == 409              # closed
     assert status(cheap_bad.claim, tid) == 403                # assigned to solid
+
+
+def test_sealed_award_snapshot_is_stable_after_later_rate_edit(env):
+    bus, http, agent = env(auction_window_s=10)
+    user = agent("user")
+    a = agent("a", ["code.task"], rates={"code.task": 0.02})
+    agent("b", ["code.task"], rates={"code.task": 0.04})
+    tid = user.request("code.task", {"x": 1}, bidding="auction")["thread_id"]
+    assert bus.tick(utcnow() + timedelta(seconds=11)) == [tid]
+    snapshot = http.get(f"/v1/threads/{tid}", headers=H).json()["market"]["award_snapshot"]
+    assert snapshot["winner"] == a.me()["id"] and snapshot["ranked"][0]["price_usd"] == 0.02
+    worker = bus.store.get_agent(a.me()["id"])
+    worker.rates["code.task"] = 1.25
+    bus.store.update_card(worker.id, AgentCard.model_validate(worker.model_dump()))
+    assert http.get(f"/v1/threads/{tid}", headers=H).json()["market"]["award_snapshot"] == snapshot
+    assert "award_snapshot" not in a.thread(tid)["market"]
 
 
 def test_bid_rules_and_window(env):

@@ -275,6 +275,25 @@ def test_done_needs_a_result_and_reviewer_timeout(env):
     assert bus.store.stats(first)["timeouts"] == 1
 
 
+def test_automated_review_deadline_hands_off_once_without_approval(env):
+    bus, _, agent, _ = env(verify_timeout_s=60, review_deadline_s=120)
+    user = agent("user")
+    coder = agent("coder", ["code.task"])
+    reviewer = agent("reviewer", ["code.review"])
+    tid, req = _work(bus, user, coder)
+    coder.reply(req, "result", {"ok": True})
+    future = utcnow() + timedelta(seconds=121)
+    assert bus.tick(future) == [tid]
+    assert bus.tick(future) == []
+    thread = bus.get_thread(tid)
+    assert thread.state.value == "verifying" and thread.verification["verifier"] == "human"
+    assert thread.verification["status"] == "pending"
+    reviewer.reply(routed(reviewer)[-1]["envelope"], "result", {"verdict": "approve"})
+    assert bus.get_thread(tid).verification["status"] == "pending"
+    messages = [r["envelope"] for r in user.messages(tid)]
+    assert sum(m["payload"].get("event") == "review_deadline" for m in messages) == 1
+
+
 def test_verification_can_be_turned_off(env):
     bus, _, agent, _ = env(verify=False)
     user = agent("user")

@@ -25,6 +25,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--no-verification", action="store_true", help="don't have another agent check results (not recommended)")
     s.add_argument("--strategy", choices=["balanced", "cheapest", "quality", "fastest"], default="balanced", help="default routing preference")
     s.add_argument("--claim-timeout", type=float, default=90, help="seconds before unclaimed work goes to the next agent")
+    s.add_argument("--review-deadline", type=float, default=900, help="overall seconds to automated review before human handoff")
     s.add_argument("--review-timeout", type=float, default=300, help="seconds before an unanswered review goes to another reviewer")
     s.add_argument("--bidding", choices=["instant", "auction"], default="instant",
                    help="default for requests that don't say: award from rate cards now, or invite sealed bids")
@@ -106,6 +107,7 @@ def main(argv: list[str] | None = None) -> int:
             os.environ["AMSG_PUBLIC_URL"] = a.public_url.rstrip("/")
         router = RouterConfig(enabled=not a.no_routing, verify=not a.no_verification, strategy=a.strategy,
                               claim_timeout_s=a.claim_timeout, verify_timeout_s=a.review_timeout,
+                              review_deadline_s=a.review_deadline,
                               human_fallback=not a.no_human_review)
         market = MarketConfig(mode=a.bidding, auction_window_s=a.auction_window, explore_rate=a.explore)
         bus = Bus(Store(a.db), signer=ServerSigner(key_file=a.server_key), require_signatures=a.require_signatures,

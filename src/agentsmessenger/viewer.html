@@ -230,6 +230,12 @@ function renderMarket(t, box) {
       el("td", {}, bid.tokens_est != null ? bid.tokens_est.toLocaleString() : "—"), el("td", { class: "muted" }, bid.plan || "")));
     b.append(table);
   }
+  const snapshot = m.award_snapshot;
+  if (snapshot) {
+    const winner = snapshot.ranked.find((row) => row.agent === snapshot.winner);
+    if (winner) b.append(el("div", { class: "muted" },
+      `At award: ${winner.name} · ${snapshot.strategy} · score ${winner.value_usd.toFixed(4)} · ${snapshot.source}`));
+  }
   if (t.routing && t.routing.paid) b.append(el("div", { class: "muted" }, `Paid $${t.routing.paid.toFixed(3)} on approval (simulated credits).`));
   box.append(b);
 }
@@ -255,6 +261,9 @@ function renderCoordination(t, id, box) {
   if (v.status || (!done && t.owner)) {
     const b = el("div", { class: "box" }, el("h3", {}, "Verification"),
       el("div", {}, v.status ? `${v.status}` + (v.verifier ? ` · reviewer: ${names[v.verifier] || v.verifier}` : "") : "Starts when the worker posts a result."));
+    if (v.status === "pending" && v.review_due_at) b.append(el("div", { class: "muted" },
+      v.handoff_reason === "review_deadline" ? "Work submitted; automated verification expired. Human review required."
+        : `Work submitted; awaiting verification. Review deadline: ${new Date(v.review_due_at).toLocaleString()}.`));
     for (const h of v.history || []) b.append(el("div", { class: "muted", style: "font-size:12px" }, `Round ${h.round}: ${names[h.verifier] || h.verifier} ${h.verdict || "no verdict"}${h.notes ? " — " + h.notes : ""}`));
     if (!done && v.worker) {
       const notes = el("input", { placeholder: "Notes for the worker (optional)", "aria-label": "Review notes", style: "flex:1 1 200px" });

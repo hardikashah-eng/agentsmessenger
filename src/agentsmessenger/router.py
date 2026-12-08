@@ -44,6 +44,7 @@ class RouterConfig:
     verify: bool = True                 # every result is checked by another agent before `done`
     strategy: str = "balanced"          # balanced | cheapest | quality
     claim_timeout_s: float = 90.0       # reassign if the agent hasn't claimed by then
+    review_deadline_s: float = 900.0    # overall automated review budget per submitted result
     verify_timeout_s: float = 300.0     # try another reviewer if no verdict by then
     max_attempts: int = 3               # agents tried per request before asking the human
     max_review_rounds: int = 2          # rejections before the human decides
@@ -335,6 +336,8 @@ class RouterMixin:  # pylint: disable=too-few-public-methods
             return  # only the worker's results are reviewed
         if not t.owner:
             t.owner = sender.id
+        v["review_due_at"] = (utcnow() + timedelta(seconds=self.router.review_deadline_s)).isoformat()
+        v.pop("handoff_reason", None)
         v["tried"] = []  # a new result starts a new round; the last reviewer is the best one to check the fix
         self._start_review(t, sender, result)
 
@@ -462,12 +465,35 @@ class RouterMixin:  # pylint: disable=too-few-public-methods
                         revision={"round": v["round"], "feedback": notes, "issues": issues or [], "by": who})
         return self._thread(t.id)
 
+    def _review_expired(self, t: Thread, now: datetime) -> bool:
+        deadline = t.verification.get("review_due_at")
+        return bool(deadline and now >= datetime.fromisoformat(deadline))
+
+    def _handoff_expired_review(self, t: Thread) -> None:
+        """Leave the work awaiting a human verdict, never implicitly approved."""
+        v = t.verification
+        reviewer = v.get("verifier")
+        if reviewer in (None, HUMAN):
+            return
+        self.store.bump_stats(reviewer, timeouts=1)
+        v.update({"verifier": HUMAN, "handoff_reason": "review_deadline"})
+        self.store.save_thread(t)
+        self._system(t.id, {"event": "review_deadline", "result_seq": v.get("result_seq")},
+                     "Work was submitted, but automated verification missed its deadline. Please review the result.",
+                     intent=Intent.ask_human)
+
     def on_verifier_message(self, t: Thread, sender: AgentRecord, env: Envelope) -> None:
         v = t.verification
         if v.get("status") != "pending" or v.get("verifier") != sender.id:
             return
         if env.intent not in (Intent.result, Intent.reject, Intent.error):
             return
+        if self._review_expired(t, utcnow()):
+            self._handoff_expired_review(t)
+            return
+        metadata = (t.routing.get("messages") or {}).get(str(env.in_reply_to), {})
+        if metadata.get("kind") == "verification" and env.in_reply_to != v.get("request_seq"):
+            return  # a delayed verdict for an older result is not a verdict for this one
         if env.intent == Intent.error:
             self.store.bump_stats(sender.id, failed=1)
             worker = self.store.get_agent(v["worker"])
@@ -514,6 +540,10 @@ class RouterMixin:  # pylint: disable=too-few-public-methods
                     acted.append(t.id)
             elif t.state == ThreadState.verifying and t.verification.get("status") == "pending" \
                     and t.verification.get("verifier") not in (None, HUMAN):
+                if self._review_expired(t, now):
+                    self._handoff_expired_review(t)
+                    acted.append(t.id)
+                    continue
                 asked = datetime.fromisoformat(t.verification["requested_at"])
                 if now - asked > timedelta(seconds=self._window(t.verification["verifier"], self.router.verify_timeout_s)):
                     self.store.bump_stats(t.verification["verifier"], timeouts=1)

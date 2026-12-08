@@ -45,7 +45,12 @@ def kind_value(value: dict[str, Any]) -> tuple[str, dict[str, Any]]:
                       ("artifactUpdate", "artifact-update")):
         if isinstance(value.get(key), dict):
             return kind, value[key]
-    return value.get("kind", "task" if "status" in value and "id" in value else ""), value
+    if "kind" in value:
+        return value["kind"], value
+    if isinstance(value.get("taskId"), str) and isinstance(value.get("artifact"), dict):
+        # Older peers emit flat v0.3 artifacts without the discriminator.
+        return "artifact-update", value
+    return ("task" if "status" in value and "id" in value else ""), value
 
 
 def event_key(seq: int, task_id: str, kind: str, key: str) -> str:

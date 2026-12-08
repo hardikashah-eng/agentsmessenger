@@ -123,9 +123,9 @@ def test_legacy_stream_resubscribes_and_assembles_artifact_parts(tmp_path):
         assert method == "tasks/resubscribe"
         return _sse(req, [
             task,
-            {"kind": "artifact-update", "taskId": "legacy-task",
+            {"taskId": "legacy-task",
              "artifact": {"artifactId": "answer", "parts": [first]}, "append": False, "lastChunk": False},
-            {"kind": "artifact-update", "taskId": "legacy-task",
+            {"taskId": "legacy-task",
              "artifact": {"artifactId": "answer", "parts": [second]}, "append": True, "lastChunk": True},
             {"kind": "status-update", "taskId": "legacy-task", "status": {"state": "completed"}, "final": True},
         ])
@@ -174,3 +174,12 @@ def test_missing_task_id_requests_review_once_and_never_resends(tmp_path, saved_
         history = [d["envelope"] for d in messenger.messages(thread)]
         reviews = [m["payload"]["_a2a"] for m in history if m["intent"] == "ask_human"]
         assert reviews == [{"kind": "dispatch_unconfirmed"}]
+
+
+def test_stream_requires_exact_media_type():
+    def peer(_request):
+        return httpx.Response(200, text="data: not-an-event\n\n",
+                              headers={"content-type": "text/event-streaming"})
+    remote = A2AClient(PEER, http=httpx.Client(transport=httpx.MockTransport(peer)))
+    with pytest.raises(ValueError, match="did not return SSE"):
+        list(remote.subscribe("task-1"))

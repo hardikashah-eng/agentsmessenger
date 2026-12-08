@@ -253,6 +253,18 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
                          intent=Intent.ask_human)
             return self._thread(t.id)
         best = ranked[0]
+        strategy = t.routing.get("strategy") or "balanced"
+        # Private observer-only audit data, taken from the exact ranked offers,
+        # not reconstructed later from mutable agent, rate, or reputation state.
+        m["award_snapshot"] = {
+            "schema_version": 1, "strategy": strategy, "closed_at": m["closed_at"], "source": source,
+            "winner": best["agent"], "weights": {"pass": K.get(strategy, 1.0), "eta": T.get(strategy, 0.3)},
+            "ranked": [
+                {key: row.get(key) for key in ("agent", "name", "capability", "price_usd", "eta_s", "tokens_est",
+                                             "value_usd", "load", "online", "explored", "replay")}
+                for row in ranked
+            ],
+        }
         m["award"] = {"agent": best["agent"], "price_usd": best["price_usd"], "eta_s": best["eta_s"],
                       "tokens_est": best.get("tokens_est"), "source": source}
         self.store.save_thread(t)
@@ -294,6 +306,7 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
             return t
         out = t.model_copy(deep=True)
         out.market["bids"] = {k: v for k, v in t.market.get("bids", {}).items() if k == reader_id}
+        out.market.pop("award_snapshot", None)
         winner = t.market.get("award", {}).get("agent")
         for c in out.routing.get("candidates", []):
             if c["agent"] not in (winner, reader_id):
