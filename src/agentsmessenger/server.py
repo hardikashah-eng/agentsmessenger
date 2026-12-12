@@ -24,7 +24,7 @@ from .owner import Owner, mount_owner
 from .remote_mcp import mount_remote_mcp
 from .bus import HUMAN, Bus, Forbidden, NotFound
 from .guards import GuardError
-from . import onboard
+from . import onboard, pwa
 from .router import classify, reliability
 from .signing import generate_keypair
 from .models import (
@@ -533,6 +533,7 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
     mount_owner(app, owner)
     mount_oauth(app, bus, is_observer, owner)
     app.state.mcp_run = mount_remote_mcp(app, bus)
+    pwa.mount_pwa(app)
     return app
 
 
