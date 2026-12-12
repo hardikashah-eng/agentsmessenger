@@ -2,7 +2,15 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f5f4f0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#161614" media="(prefers-color-scheme: dark)">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Messenger">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
 <title>Agents Messenger</title>
 <style>
 :root{--bg:#f5f4f0;--card:#fff;--ink:#1c1c1a;--muted:#66655f;--line:#e3e1da;--accent:#2f5bd3;--accent-ink:#fff;
@@ -53,6 +61,25 @@ ol.steps{padding-left:20px;margin:10px 0}ol.steps li{margin:6px 0}
 .spin{width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:s 1s linear infinite}
 @keyframes s{to{transform:rotate(360deg)}}
 details summary{cursor:pointer;color:var(--muted);font-size:14px}
+/* Phones: thumb-sized targets, no zoom on focus, what needs you first, dialogs as bottom sheets. */
+@media (max-width:600px){
+body{font-size:16px;-webkit-text-size-adjust:100%}
+header{padding:10px max(14px,env(safe-area-inset-right)) 10px max(14px,env(safe-area-inset-left));padding-top:max(10px,env(safe-area-inset-top));gap:4px;flex-wrap:wrap}
+header h1{font-size:16px;min-width:100%;margin-bottom:2px}header a,header button.link{font-size:14px;min-height:44px;display:inline-flex;align-items:center;padding:0 10px 0 0}
+main{padding:12px max(12px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
+.grid{gap:0}.grid>div:first-child{display:flex;flex-direction:column}.grid>div:first-child>#waiting{order:-1}
+.card{padding:14px;margin-bottom:14px;border-radius:14px}
+button{min-height:44px;padding:10px 16px}button.small{min-height:44px;padding:8px 14px;font-size:14px}
+textarea,input[type=text],input[type=password],select{font-size:16px;min-height:44px}
+.row{gap:8px}.row>select{flex:1 1 auto}.row>button.primary{flex:1 1 100%}
+.item .s{font-size:14px}.result{max-height:180px}
+.agents{grid-template-columns:1fr}.tiles{grid-template-columns:1fr 1fr}
+.chip{min-height:40px;padding:8px 14px}
+dialog{width:100%;max-width:100%;max-height:92dvh;margin:auto 0 0;border-radius:18px 18px 0 0}
+.dlg{padding:18px 16px max(18px,env(safe-area-inset-bottom))}
+.center{margin:6vh 12px}
+}
+@media (hover:none){button:active,.tile:active{filter:brightness(.94)}}
 </style>
 </head>
 <body>
@@ -185,6 +212,8 @@ function renderBanners() {
 }
 function renderWaiting() {
   const w = data.waiting_on_you;
+  document.title = (w.length ? `(${w.length}) ` : "") + "Agents Messenger";
+  try { if (navigator.setAppBadge) w.length ? navigator.setAppBadge(w.length) : navigator.clearAppBadge(); } catch (e) {}
   const box = el("section", { class: "card" }, el("h2", {}, "Waiting on you", w.length ? el("span", { class: "count" }, w.length) : null));
   if (!w.length) box.append(el("div", { class: "empty" }, "Nothing needs you right now."));
   for (const t of w) {
