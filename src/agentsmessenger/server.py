@@ -26,6 +26,7 @@ from .bus import HUMAN, Bus, Forbidden, NotFound
 from .guards import GuardError
 from . import onboard
 from .router import classify, reliability
+from .schedules import mount_schedules
 from .signing import generate_keypair
 from .models import (
     AgentCard, AgentRecord, ContextPack, Delivery, Envelope, EnvelopeIn, Intent, MemoryItem, MemoryShare, MemoryStub,
@@ -125,6 +126,7 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
                 await asyncio.sleep(tick_seconds)
                 try:
                     bus.tick()
+                    app.state.scheduler.safe_tick()  # recurring tasks that came due
                 except Exception:  # pylint: disable=broad-exception-caught  # keep the loop alive; log and retry
                     log.exception("router tick failed")
         task = asyncio.create_task(ticker()) if tick_seconds > 0 else None
@@ -530,6 +532,7 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
         return _page("viewer.html")
 
     mount_a2a(app, bus)
+    app.state.scheduler = mount_schedules(app, bus, observer_auth)
     mount_owner(app, owner)
     mount_oauth(app, bus, is_observer, owner)
     app.state.mcp_run = mount_remote_mcp(app, bus)
