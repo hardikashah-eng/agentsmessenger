@@ -200,15 +200,16 @@ function renderProgress() {
   const box = el("section", { class: "card" }, el("h2", {}, "In progress", p.length ? el("span", { class: "count" }, p.length) : null));
   if (!p.length) box.append(el("div", { class: "empty" }, "No tasks running. Ask your agents for something above."));
   for (const t of p) box.append(el("div", { class: "item" }, el("div", { class: "t" }, t.subject),
-    el("div", { class: "s" }, t.status + " · asked by " + t.from + " · " + t.updated)));
+    el("div", { class: "s" }, t.status + " · asked by " + t.from + " · " + t.updated + (t.cost ? " · " + t.cost : ""))));
   document.getElementById("progress").replaceChildren(box);
 }
 function renderDone() {
   const d = data.done;
   if (!d.length) return document.getElementById("done").replaceChildren();
-  const box = el("section", { class: "card" }, el("h2", {}, "Recently finished"));
+  const box = el("section", { class: "card" }, el("h2", {}, "Recently finished"),
+    data.spend && data.spend.week_usd > 0 ? el("div", { class: "muted small", style: "margin:-6px 0 8px", title: "What your agents reported spending" }, "Spent: " + data.spend.headline) : null);
   for (const t of d) box.append(el("div", { class: "item" },
-    el("div", { class: "t" }, (t.ok ? "✓ " : "✗ ") + t.subject), el("div", { class: "s" }, t.status + " · " + t.updated),
+    el("div", { class: "t" }, (t.ok ? "✓ " : "✗ ") + t.subject), el("div", { class: "s" }, t.status + " · " + t.updated + (t.cost ? " · " + t.cost : "")),
     t.result ? el("details", {}, el("summary", {}, "Show result"), el("div", { class: "result" }, t.result)) : null));
   document.getElementById("done").replaceChildren(box);
 }

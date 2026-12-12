@@ -18,6 +18,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .a2a import mount_a2a
+from .costs import mount_costs
 from .home import Home
 from .oauth import mount_oauth, public_url
 from .owner import Owner, mount_owner
@@ -529,6 +530,7 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
     def viewer() -> HTMLResponse:
         return _page("viewer.html")
 
+    mount_costs(app, bus, observer_auth)
     mount_a2a(app, bus)
     mount_owner(app, owner)
     mount_oauth(app, bus, is_observer, owner)

@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from .bus import Bus
+from .costs import cost_label, cost_summary
 from .models import AgentRecord, Envelope, Intent, Thread, ThreadState, utcnow
 
 HUMAN = "human"
@@ -85,7 +86,8 @@ class Home:
 
     def _row(self, t: Thread) -> dict[str, Any]:
         return {"id": t.id, "subject": t.subject or "(untitled)", "state": t.state.value, "status": self.status_line(t),
-                "from": self._name(t.creator), "updated": ago(t.updated_at)}
+                "from": self._name(t.creator), "updated": ago(t.updated_at), "cost_usd": round(t.spent_usd, 6),
+                "cost": cost_label(t)}
 
     def summary(self) -> dict[str, Any]:
         threads = self.store.list_threads(200)
@@ -102,8 +104,10 @@ class Home:
             elif len(done) < 15:
                 last = self._last(t, Intent.result, Intent.error)
                 done.append({**row, "ok": t.state == ThreadState.done, "result": _text(last)})
+        week = cost_summary(self.store, 7)
         return {"waiting_on_you": waiting, "in_progress": progress[:30], "done": done,
-                "agents": [self.agent_card(a) for a in self.store.list_agents()], "health": self.health()}
+                "agents": [self.agent_card(a) for a in self.store.list_agents()], "health": self.health(),
+                "spend": {"week_usd": week["total_usd"], "today_usd": week["today_usd"], "headline": week["headline"]}}
 
     # -------------------------------------------------------------- agents
     def agent_card(self, a: AgentRecord) -> dict[str, Any]:
