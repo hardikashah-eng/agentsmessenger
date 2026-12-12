@@ -154,14 +154,24 @@ function askCard() {
   const pref = el("select", { id: "pref", style: "width:auto" }, el("option", { value: "" }, "Best overall"),
     el("option", { value: "quality" }, "Best quality"), el("option", { value: "cheapest" }, "Cheapest"), el("option", { value: "fastest" }, "Fastest"));
   const msg = el("span", { class: "muted small" });
+  const split = el("input", { type: "checkbox", id: "split" });
   const send = el("button", { class: "primary", onclick: async () => {
     if (ta.value.trim().length < 3) return;
     send.disabled = true; msg.textContent = "";
-    try { await api("/v1/observe/tasks", "POST", { text: ta.value.trim(), prefer: pref.value || null }); ta.value = ""; msg.textContent = "Sent. It shows up under In progress."; refresh(); }
+    const body = { text: ta.value.trim(), prefer: pref.value || null };
+    try {
+      if (split.checked) {
+        try { const p = await api("/v1/observe/plans", "POST", body); msg.textContent = `Split into ${p.steps.length} steps. Each goes to the best agent; you get one combined answer.`; }
+        catch (e) { if (e.status !== 422) throw e; await api("/v1/observe/tasks", "POST", body); msg.textContent = "No separate steps found, so it was sent as one task."; }
+      } else { await api("/v1/observe/tasks", "POST", body); msg.textContent = "Sent. It shows up under In progress."; }
+      ta.value = ""; refresh();
+    }
     catch (e) { msg.textContent = e.message; } finally { send.disabled = false; }
   } }, "Send to my agents");
   return el("section", { class: "card" }, el("h2", {}, "Ask your agents"), ta,
-    el("div", { class: "row", style: "margin-top:10px" }, msg, el("span", { class: "spacer" }), pref, send));
+    el("div", { class: "row", style: "margin-top:10px" }, msg, el("span", { class: "spacer" }),
+      el("label", { for: "split", class: "small", style: "margin:0;font-weight:500", title: "For asks with several parts: a list, or 'do this, then that'" }, split, " Split into steps"),
+      pref, send));
 }
 
 async function refresh() {
