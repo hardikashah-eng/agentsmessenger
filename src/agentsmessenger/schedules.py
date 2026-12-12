@@ -57,11 +57,12 @@ class Rule(BaseModel):
     weekdays: list[int] | None = None        # None: any weekday
 
     def matches_day(self, d: date) -> bool:
-        if self.months is not None and d.month not in self.months:
+        months, dom, dow = set(self.months or ()), set(self.days_of_month or ()), set(self.weekdays or ())
+        if months and d.month not in months:
             return False
-        dom_ok = self.days_of_month is None or d.day in self.days_of_month
-        dow_ok = self.weekdays is None or d.weekday() in self.weekdays
-        if self.days_of_month is not None and self.weekdays is not None:
+        dom_ok = not dom or d.day in dom
+        dow_ok = not dow or d.weekday() in dow
+        if dom and dow:
             return dom_ok or dow_ok  # cron's rule: either restriction may match
         return dom_ok and dow_ok
 
