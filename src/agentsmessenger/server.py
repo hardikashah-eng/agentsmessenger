@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from .a2a import mount_a2a
 from .home import Home
+from .notify import mount_notifications
 from .oauth import mount_oauth, public_url
 from .owner import Owner, mount_owner
 from .remote_mcp import mount_remote_mcp
@@ -123,6 +124,7 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
             # Reassign work nobody picked up and reviews nobody answered.
             while True:
                 await asyncio.sleep(tick_seconds)
+                app.state.notifier.safe_tick()  # tell the owner, away from the browser, what's waiting on them
                 try:
                     bus.tick()
                 except Exception:  # pylint: disable=broad-exception-caught  # keep the loop alive; log and retry
@@ -532,6 +534,7 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
     mount_a2a(app, bus)
     mount_owner(app, owner)
     mount_oauth(app, bus, is_observer, owner)
+    app.state.notifier = mount_notifications(app, bus, observer_auth)
     app.state.mcp_run = mount_remote_mcp(app, bus)
     return app
 

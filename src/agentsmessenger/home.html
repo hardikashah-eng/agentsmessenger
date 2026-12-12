@@ -333,7 +333,28 @@ async function settings() {
     el("div", { class: "row", style: "margin-top:8px" }, el("button", { class: "small", onclick: async () => {
       try { await api("/v1/session/password", "POST", { password: pw.value }); msg.style.color = "var(--ok)"; msg.textContent = "Password changed."; pw.value = ""; }
       catch (e) { msg.style.color = ""; msg.textContent = e.message; } } }, "Change password")), msg,
+    await notifySettings(),
     el("div", { class: "row end", style: "margin-top:16px" }, el("button", { onclick: closeDialog }, "Close")));
+}
+async function notifySettings() {
+  let p;
+  try { p = await api("/v1/observe/notifications/settings"); } catch (e) { return null; }
+  const on = el("input", { type: "checkbox", id: "non" }); on.checked = p.enabled;
+  const mail = el("input", { type: "text", id: "nmail", inputmode: "email", autocomplete: "email", placeholder: "you@example.com", value: p.email || "" });
+  const qs = el("input", { type: "text", id: "nqs", placeholder: "22:00", value: p.quiet_start || "", style: "width:90px" });
+  const qe = el("input", { type: "text", id: "nqe", placeholder: "07:00", value: p.quiet_end || "", style: "width:90px" });
+  const out = el("div", { class: "muted small" });
+  const save = el("button", { class: "small", onclick: async () => {
+    let tz = p.tz; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || tz; } catch (e) {}
+    try { p = await api("/v1/observe/notifications/settings", "PUT", { ...p, enabled: on.checked, email: mail.value.trim() || null,
+            quiet_start: qs.value.trim() || null, quiet_end: qe.value.trim() || null, tz });
+          out.style.color = "var(--ok)"; out.textContent = p.enabled ? "Saved. You'll hear about anything waiting on you." : "Saved. Notifications are off."; }
+    catch (e) { out.style.color = "var(--bad)"; out.textContent = e.message; } } }, "Save notifications");
+  return el("div", {}, el("label", {}, "When something is waiting on you"),
+    el("div", { class: "row" }, el("label", { for: "non", style: "margin:0;font-weight:500" }, on, " Email me"), mail),
+    el("div", { class: "row", style: "margin-top:8px" }, el("span", { class: "small muted" }, "Quiet from"), qs, el("span", { class: "small muted" }, "to"), qe),
+    el("div", { class: "muted small", style: "margin-top:6px" }, "One message per batch, one reminder if it's still waiting later. Messages are queued on this server until an email sender is set up."),
+    el("div", { class: "row", style: "margin-top:8px" }, save), out);
 }
 
 start();
