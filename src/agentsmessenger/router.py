@@ -27,8 +27,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from .guards import Forbidden, GuardError, NotFound
 from .signoff import SignoffMixin
+from .guards import Forbidden, GuardError, NotFound
 from .models import AgentRecord, Envelope, EnvelopeIn, Intent, Thread, ThreadState, TERMINAL, estimate_tokens, utcnow
 
 if TYPE_CHECKING:
