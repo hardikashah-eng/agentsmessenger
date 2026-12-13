@@ -452,6 +452,8 @@ class RouterMixin:  # pylint: disable=too-few-public-methods
         who = names.get(verifier_id, verifier_id)
         if verifier_id != HUMAN:
             self.store.bump_stats(verifier_id, reviews=1)
+        if self.signoff_gate(t, verifier_id, verdict, who, notes):  # the owner asked to sign off before it closes
+            return self._thread(t.id)
         if verdict == "approve":
             v["status"] = "approved"
             t.state = ThreadState.done
