@@ -18,6 +18,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .a2a import mount_a2a
+from .handoff import mount_handoffs
 from .costs import mount_costs
 from .home import Home
 from .notify import mount_notifications
@@ -294,6 +295,8 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
     @app.patch("/v1/threads/{thread_id}/blackboard", response_model=Thread)
     def blackboard(thread_id: str, patch: dict[str, Any], agent: AgentRecord = Depends(agent_auth)) -> Thread:
         return bus.redact(bus.update_blackboard(agent, thread_id, patch), agent.id)
+
+    mount_handoffs(app, bus, agent_auth)  # POST /v1/threads/{id}/handoff: pass work on with a note
 
     @app.post("/v1/threads/{thread_id}/bids", status_code=201)
     def bid(thread_id: str, body: BidBody, agent: AgentRecord = Depends(agent_auth)) -> dict[str, Any]:
