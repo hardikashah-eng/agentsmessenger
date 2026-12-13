@@ -272,7 +272,8 @@ class RouterMixin:  # pylint: disable=too-few-public-methods
                    "eta_s": to_agent.eta_hint_s, "tokens_est": to_agent.tokens_hint}
         req = self._original_request(t)
         t.owner, t.state, t.assigned_to = None, ThreadState.open, nxt["agent"]
-        t.routing["tried"] = sorted(tried | {nxt["agent"]})
+        t.routing["tried"] = [*t.routing.get("tried", []), *([] if nxt["agent"] in tried else [nxt["agent"]])]
+        t.routing["last_reason"] = reason
         t.routing["price_usd"] = nxt.get("price_usd")
         t.routing.update(self.estimate_fields(nxt))
         self.store.save_thread(t)
@@ -292,6 +293,8 @@ class RouterMixin:  # pylint: disable=too-few-public-methods
         meta: dict[str, Any] = {"for": agent_id, "kind": "work", "capability": capability, "original": req.seq}
         if revision:
             meta["revision"] = revision
+        elif len(t.routing.get("tried", [])) > 1 or t.routing.get("handoffs"):
+            meta["handoff"] = self.handoff_packet(t, agent_id)  # the work changed hands: send the story so far
         t.routing.setdefault("messages", {})[str(copy.seq)] = meta
         self.store.save_thread(t)
         return copy

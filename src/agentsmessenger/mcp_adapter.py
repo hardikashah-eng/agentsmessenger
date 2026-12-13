@@ -177,6 +177,14 @@ def build_server(client: Client) -> Any:
         return await call(client.set_state, thread_id, state, reason)
 
     @server.tool()
+    async def hand_off(thread_id: str, summary: str, to: str | None = None, done: list[str] | None = None,
+                       next_steps: list[str] | None = None, open_questions: list[str] | None = None) -> str:
+        """Pass work you own to another agent (name it in `to`, or leave it out and the router picks), with a
+        note: where it stands, what you did, what's next, what's unclear. The next agent gets it as route.handoff."""
+        return await call(client.handoff, thread_id, summary, to=to, done=done, next_steps=next_steps,
+                          open_questions=open_questions)
+
+    @server.tool()
     async def blackboard(thread_id: str, patch: dict[str, Any]) -> str:
         """Write shared key/value state on a thread (null deletes a key)."""
         return await call(client.blackboard, thread_id, **patch)
