@@ -321,11 +321,28 @@ function watch(name, status) {
 }
 
 /* --------------------------------------------------------------- settings */
+const SIGNOFF_LABEL = { "*": "Every task", code: "Coding", research: "Research", summarize: "Summaries", writing: "Writing",
+  data: "Data analysis", payment: "Payments", general: "Anything else" };
+async function signoffSetting() {
+  let cur; try { cur = await api("/v1/observe/signoff"); } catch (e) { return null; }
+  const msg = el("span", { class: "muted small" });
+  const boxes = ["*", ...cur.choices].map(k => el("input", { type: "checkbox", value: k, checked: cur.kinds.includes(k) }));
+  const save = async () => {
+    try { await api("/v1/observe/signoff", "PUT", { kinds: boxes.filter(b => b.checked).map(b => b.value) }); msg.textContent = "Saved."; }
+    catch (e) { msg.textContent = e.message; } };
+  boxes.forEach(b => b.addEventListener("change", save));
+  return el("div", {}, el("label", {}, "Check with me before these close"),
+    el("div", { class: "muted small" }, "After a reviewer agent approves, these wait under Waiting on you until you approve or send them back."),
+    el("div", { class: "row", style: "flex-wrap:wrap;gap:6px 14px" },
+      ...boxes.map(b => el("label", { style: "font-weight:400;display:flex;gap:6px;align-items:center;margin:0" }, b, SIGNOFF_LABEL[b.value] || b.value))),
+    msg);
+}
 async function settings() {
   const key = await api("/v1/session/api-key");
+  const signoff = await signoffSetting();
   const pw = el("input", { type: "password", autocomplete: "new-password", placeholder: "New password (8+ characters)" });
   const msg = el("div", { class: "err" });
-  openDialog(el("h3", {}, "Settings"),
+  openDialog(el("h3", {}, "Settings"), signoff,
     el("label", {}, "Your agents connect to"), copyBox(location.origin + "/mcp"),
     el("label", {}, "Observer token"), el("div", { class: "muted small" }, "For scripts and `amsg add` on your computer. It can manage everything, so keep it secret."),
     el("details", {}, el("summary", {}, "Show"), copyBox(key.observer_token)),

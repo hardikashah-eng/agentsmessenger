@@ -73,6 +73,9 @@ class Home:
             if t.verification.get("handoff_reason") == "review_deadline":
                 return "Work submitted; review deadline passed. Waiting for you to verify."
             v = t.verification.get("verifier")
+            so = t.verification.get("signoff") or {}
+            if so.get("state") == "waiting" and v == HUMAN:
+                return f"{self._name(so.get('reviewer'))} approved it; waiting for your sign-off"
             return "Waiting for you to check the result" if v in (None, HUMAN) else \
                 f"{self._name(t.owner)} finished; {self._name(v)} is checking it"
         if st == ThreadState.waiting_human:

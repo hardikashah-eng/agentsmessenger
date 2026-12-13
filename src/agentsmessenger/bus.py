@@ -17,6 +17,7 @@ from .models import (
     Thread, ThreadState, TRANSITIONS, TERMINAL, estimate_tokens,
 )
 from .router import HUMAN, SYSTEM, RouterConfig, RouterMixin
+from .signoff import SignoffMixin
 from .signing import ServerSigner, valid_public_key, verify
 from .store import Store
 
@@ -37,7 +38,7 @@ def _serialized(fn: F) -> F:
     return wrapper  # type: ignore[return-value]
 
 
-class Bus(MemoryMixin, RouterMixin, MarketMixin):
+class Bus(MemoryMixin, RouterMixin, MarketMixin, SignoffMixin):
     def __init__(self, store: Store | None = None, guard_config: GuardConfig | None = None,
                  signer: ServerSigner | None = None, require_signatures: bool = False,
                  router: RouterConfig | None = None, market: MarketConfig | None = None,
