@@ -148,18 +148,27 @@ function mainScreen() {
 let kickT = null;
 function kick() { if (kickT) return; kickT = setTimeout(() => { kickT = null; if (!document.activeElement || !["TEXTAREA", "INPUT"].includes(document.activeElement.tagName)) refresh(); }, 400); }
 
+const TZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (e) { return null; } })();
 function askCard() {
-  const ta = el("textarea", { id: "task", placeholder: "Ask your agents for anything, in plain words. For example: find three good articles comparing agent-to-agent protocols and summarize them." });
+  const ta = el("textarea", { id: "task", placeholder: "Ask your agents for anything, in plain words. For example: find three good articles comparing agent-to-agent protocols and summarize them by Friday, under $1. Add @name to pick the agent." });
   const pref = el("select", { id: "pref", style: "width:auto" }, el("option", { value: "" }, "Best overall"),
     el("option", { value: "quality" }, "Best quality"), el("option", { value: "cheapest" }, "Cheapest"), el("option", { value: "fastest" }, "Fastest"));
   const msg = el("span", { class: "muted small" });
   const send = el("button", { class: "primary", onclick: async () => {
     if (ta.value.trim().length < 3) return;
     send.disabled = true; msg.textContent = "";
-    try { await api("/v1/observe/tasks", "POST", { text: ta.value.trim(), prefer: pref.value || null }); ta.value = ""; msg.textContent = "Sent. It shows up under In progress."; refresh(); }
+    try { await api("/v1/observe/ask", "POST", { text: ta.value.trim(), prefer: pref.value || null, tz: TZ }); ta.value = ""; hint.textContent = ""; msg.textContent = "Sent. It shows up under In progress."; refresh(); }
     catch (e) { msg.textContent = e.message; } finally { send.disabled = false; }
   } }, "Send to my agents");
-  return el("section", { class: "card" }, el("h2", {}, "Ask your agents"), ta,
+  // Preview what the box understood (who, budget, deadline) while the owner types; nothing is sent.
+  const hint = el("div", { class: "muted small", style: "margin-top:6px", "aria-live": "polite" });
+  let hintT = null;
+  const look = () => { clearTimeout(hintT); hintT = setTimeout(async () => {
+    if (ta.value.trim().length < 3) { hint.textContent = ""; return; }
+    try { const p = await api("/v1/observe/ask/preview", "POST", { text: ta.value.trim(), prefer: pref.value || null, tz: TZ }); hint.textContent = (p.ok ? "→ " : "") + p.summary; }
+    catch (e) { hint.textContent = ""; } }, 500); };
+  ta.addEventListener("input", look); pref.addEventListener("change", look);
+  return el("section", { class: "card" }, el("h2", {}, "Ask your agents"), ta, hint,
     el("div", { class: "row", style: "margin-top:10px" }, msg, el("span", { class: "spacer" }), pref, send));
 }
 
