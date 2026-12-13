@@ -28,6 +28,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from .guards import Forbidden, GuardError, NotFound
+from .signoff import SignoffMixin
 from .models import AgentRecord, Envelope, EnvelopeIn, Intent, Thread, ThreadState, TERMINAL, estimate_tokens, utcnow
 
 if TYPE_CHECKING:
@@ -118,7 +119,7 @@ def reliability(stats: dict[str, float]) -> float:
     return (good + 1) / (good + bad + 2)
 
 
-class RouterMixin:  # pylint: disable=too-few-public-methods
+class RouterMixin(SignoffMixin):  # pylint: disable=too-few-public-methods  # sign-off is part of verification
     store: "Store"
     router: RouterConfig
     market: "MarketConfig"
