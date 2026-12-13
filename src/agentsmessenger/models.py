@@ -61,6 +61,25 @@ TRANSITIONS: dict[ThreadState, set[ThreadState]] = {
 }
 
 
+class SkillCard(BaseModel):
+    """One thing an agent can do, described the way an A2A Agent Card describes a skill.
+
+    `id` is one of the agent's capabilities; the rest is plain language for people and the router."""
+
+    id: str = Field(min_length=1, max_length=64)
+    name: str = Field("", max_length=120)
+    description: str = Field("", max_length=1000)
+    tags: list[str] = Field(default_factory=list, max_length=20)
+    examples: list[str] = Field(default_factory=list, max_length=5, description="sample asks this skill handles well")
+    input_modes: list[str] = Field(default_factory=list, max_length=10, description="media types it accepts")
+    output_modes: list[str] = Field(default_factory=list, max_length=10, description="media types it returns")
+
+    @field_validator("tags", "examples", "input_modes", "output_modes")
+    @classmethod
+    def _short(cls, v: list[str]) -> list[str]:
+        return [x.strip()[:300] for x in v if x and x.strip()]
+
+
 class AgentCard(BaseModel):
     """How an agent describes itself to the directory."""
 
@@ -84,6 +103,9 @@ class AgentCard(BaseModel):
     rates: dict[str, float] = Field(default_factory=dict,
                                     description="rate card: price in USD per request, by capability or type of work "
                                                 "(e.g. {'code.task': 0.02, 'writing': 0.01}); used for instant awards and auto-bids")
+    skills: list[SkillCard] = Field(default_factory=list, max_length=32,
+                                    description="capability cards: a plain-language description, tags and examples per "
+                                                "capability (imported from A2A Agent Cards); the router uses the tags")
 
     @field_validator("capabilities")
     @classmethod
@@ -92,6 +114,13 @@ class AgentCard(BaseModel):
             if not c or len(c) > 64 or " " in c:
                 raise ValueError(f"invalid capability: {c!r}")
         return sorted(set(v))
+
+    @model_validator(mode="after")
+    def _skills_match(self) -> "AgentCard":
+        unknown = [s.id for s in self.skills if s.id not in self.capabilities]
+        if unknown:
+            raise ValueError(f"skills must describe the agent's own capabilities; unknown: {unknown}")
+        return self
 
 
 class AgentRecord(AgentCard):
