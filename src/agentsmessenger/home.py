@@ -7,6 +7,7 @@ import os
 from datetime import datetime, timedelta
 from typing import Any
 
+from . import capability_cards
 from .bus import Bus
 from .models import AgentRecord, Envelope, Intent, Thread, ThreadState, utcnow
 
@@ -109,7 +110,7 @@ class Home:
     def agent_card(self, a: AgentRecord) -> dict[str, Any]:
         check = self.check(a)
         return {"id": a.id, "name": a.name, "kind": a.kind, "vendor": a.vendor, "paused": a.paused,
-                "skills": a.description, "last_seen": ago(a.last_seen), "connected": a.last_seen is not None,
+                "skills": a.description, "good_at": capability_cards.plain(a), "last_seen": ago(a.last_seen), "connected": a.last_seen is not None,
                 "status": check["status"], "headline": check["items"][0]["text"] if check["items"] else "Working normally"}
 
     def check(self, a: AgentRecord) -> dict[str, Any]:

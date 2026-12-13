@@ -162,12 +162,14 @@ def main(argv: list[str] | None = None) -> int:
         import re
 
         from .a2a import A2AClient, A2AProxy
+        from .capability_cards import card_from_a2a
         from .client import Client, MessengerError
 
         remote = A2AClient(a.remote, a.remote_token)
         card = remote.card()
         name = a.name or re.sub(r"[^a-z0-9._-]+", "-", card.get("name", "remote").lower()).strip("-") or "remote"
-        caps = [re.sub(r"[^A-Za-z0-9._-]+", "-", s["id"]) for s in card.get("skills", []) if s.get("id")]
+        imported = card_from_a2a(card)  # capability cards: names, descriptions, tags and examples, not just ids
+        caps = imported["capabilities"]
         c = Client(a.url, a.token or a.observer_token)
         try:
             if a.token:
@@ -177,8 +179,8 @@ def main(argv: list[str] | None = None) -> int:
                     return 1
                 name = existing["name"]
             else:
-                c.register(name, caps, vendor="a2a", protocols=["a2a"], description=card.get("description", ""),
-                           a2a_url=a.remote)
+                c.register(name, caps, vendor="a2a", protocols=["a2a"], description=imported["description"],
+                           a2a_url=a.remote, skills=[s.model_dump() for s in imported["skills"]])
         except MessengerError as e:
             print(f"error connecting proxy: {e}", file=sys.stderr)
             return 1

@@ -227,6 +227,8 @@ function renderAgents() {
     grid.append(el("div", { class: "agent" },
       el("div", { class: "n" }, el("span", { class: "dot " + level, title: level }), g.name),
       el("div", { class: "k" }, (KIND_LABEL[g.kind] || g.vendor || "Agent") + " · seen " + g.last_seen),
+      g.good_at ? el("div", { class: "small", title: g.good_at.examples.length ? "For example: " + g.good_at.examples.join(" · ") : "" },
+        "Good at: " + g.good_at.summary) : null,
       el("div", { class: "small", style: "margin:6px 0" }, g.paused ? "Paused" : g.headline),
       el("div", { class: "row" },
         el("button", { class: "small", onclick: () => showCheck(g, checks) }, "Check connection"),

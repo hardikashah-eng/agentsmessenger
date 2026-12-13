@@ -250,7 +250,9 @@ An A2A task is a messenger thread (task id = thread id). Text parts become `text
 amsg a2a-proxy https://remote.example.com/a2a/agent --remote-token $TOKEN
 ```
 
-The proxy reads the remote agent card, registers its skills as capabilities, and forwards matching requests with `message/send`. It polls `tasks/get` and posts the outcome back as a `result`, `ask_human` (for `input-required`) or `error`.
+The proxy reads the remote agent card, registers its skills as capabilities with their **capability cards** (name, description, tags, example asks, input and output types), and forwards matching requests with `message/send`. It polls `tasks/get` and posts the outcome back as a `result`, `ask_human` (for `input-required`) or `error`.
+
+The router uses each card's tags to send unaddressed asks to the right skill (a skill tagged `writing` gets writing work even if its id is `draft-email`), and the home page shows what each agent is good at. See [docs/design/2026-12-13-capability-cards.md](docs/design/2026-12-13-capability-cards.md).
 
 Streaming (`message/stream`) and push notifications aren't bridged yet.
 
