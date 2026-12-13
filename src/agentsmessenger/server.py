@@ -26,8 +26,8 @@ from .bus import HUMAN, Bus, Forbidden, NotFound
 from .guards import GuardError
 from . import onboard
 from .router import classify, reliability
-from .signing import generate_keypair
 from .workload import mount_workload
+from .signing import generate_keypair
 from .models import (
     AgentCard, AgentRecord, ContextPack, Delivery, Envelope, EnvelopeIn, Intent, MemoryItem, MemoryShare, MemoryStub,
     MemoryWrite, Thread, ThreadState, Visibility, utcnow,
