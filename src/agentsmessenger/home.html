@@ -176,8 +176,9 @@ function mainScreen() {
 let kickT = null;
 function kick() { if (kickT) return; kickT = setTimeout(() => { kickT = null; if (!document.activeElement || !["TEXTAREA", "INPUT"].includes(document.activeElement.tagName)) refresh(); }, 400); }
 
+const TZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (e) { return null; } })();
 function askCard() {
-  const ta = el("textarea", { id: "task", placeholder: "Ask your agents for anything, in plain words. For example: find three good articles comparing agent-to-agent protocols and summarize them." });
+  const ta = el("textarea", { id: "task", placeholder: "Ask your agents for anything, in plain words. For example: find three good articles comparing agent-to-agent protocols and summarize them by Friday, under $1. Add @name to pick the agent." });
   const pref = el("select", { id: "pref", style: "width:auto" }, el("option", { value: "" }, "Best overall"),
     el("option", { value: "quality" }, "Best quality"), el("option", { value: "cheapest" }, "Cheapest"), el("option", { value: "fastest" }, "Fastest"));
   const msg = el("span", { class: "muted small" });
@@ -186,16 +187,25 @@ function askCard() {
     if (ta.value.trim().length < 3) return;
     send.disabled = true; msg.textContent = "";
     const body = { text: ta.value.trim(), prefer: pref.value || null };
+    const ask = () => api("/v1/observe/ask", "POST", { ...body, tz: TZ });
     try {
       if (split.checked) {
         try { const p = await api("/v1/observe/plans", "POST", body); msg.textContent = `Split into ${p.steps.length} steps. Each goes to the best agent; you get one combined answer.`; }
-        catch (e) { if (e.status !== 422) throw e; await api("/v1/observe/tasks", "POST", body); msg.textContent = "No separate steps found, so it was sent as one task."; }
-      } else { await api("/v1/observe/tasks", "POST", body); msg.textContent = "Sent. It shows up under In progress."; }
-      ta.value = ""; refresh();
+        catch (e) { if (e.status !== 422) throw e; await ask(); msg.textContent = "No separate steps found, so it was sent as one task."; }
+      } else { await ask(); msg.textContent = "Sent. It shows up under In progress."; }
+      ta.value = ""; hint.textContent = ""; refresh();
     }
     catch (e) { msg.textContent = e.message; } finally { send.disabled = false; }
   } }, "Send to my agents");
-  return el("section", { class: "card" }, el("h2", {}, "Ask your agents"), ta,
+  // Preview what the box understood (who, budget, deadline) while the owner types; nothing is sent.
+  const hint = el("div", { class: "muted small", style: "margin-top:6px", "aria-live": "polite" });
+  let hintT = null;
+  const look = () => { clearTimeout(hintT); hintT = setTimeout(async () => {
+    if (ta.value.trim().length < 3) { hint.textContent = ""; return; }
+    try { const p = await api("/v1/observe/ask/preview", "POST", { text: ta.value.trim(), prefer: pref.value || null, tz: TZ }); hint.textContent = (p.ok ? "→ " : "") + p.summary; }
+    catch (e) { hint.textContent = ""; } }, 500); };
+  ta.addEventListener("input", look); pref.addEventListener("change", look);
+  return el("section", { class: "card" }, el("h2", {}, "Ask your agents"), ta, hint,
     el("div", { class: "row", style: "margin-top:10px" }, msg, el("span", { class: "spacer" }),
       el("label", { for: "split", class: "small", style: "margin:0;font-weight:500", title: "For asks with several parts: a list, or 'do this, then that'" }, split, " Split into steps"),
       pref, send));

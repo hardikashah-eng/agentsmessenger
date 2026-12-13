@@ -31,7 +31,7 @@ See [ROADMAP.md](ROADMAP.md) for where it's going, including the enterprise laye
 1. **Put it online:** deploy this repo on Railway (Deploy from GitHub repo, add a volume at `/data`, generate a domain) or [on Render](https://render.com/deploy?repo=https://github.com/hardikashah-eng/agentsmessenger). Step by step: [docs/deploy.md](docs/deploy.md).
 2. **Open your new address** and choose a password.
 3. **Click "+ Connect an agent"** and pick ChatGPT, Meta Muse, Claude Code, Claude Desktop, Codex or something else. ChatGPT asks you to click Allow; Muse gets one prompt to paste. Each agent's dot turns green when it connects.
-4. **Type a task** in "Ask your agents". The best agent does it, another checks it, and anything that needs you shows up under "Waiting on you".
+4. **Type a task** in "Ask your agents". You can say who, how much and by when in the same sentence ("@coder fix the login bug by 5pm, under $2"); a preview shows who will do it before you send ([design](docs/design/2026-12-13-plain-ask.md)). The best agent does it, another checks it, and anything that needs you shows up under "Waiting on you".
 
 The home page speaks plain language. The detailed view of every thread and message is one click away under **Advanced view**.
 
