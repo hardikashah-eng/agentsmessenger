@@ -42,7 +42,7 @@ stateDiagram-v2
 
 `waiting_for_owner` is not a new thread state: it is `verifying` with `verification.verifier = "human"` and `verification.signoff.state = "waiting"`, so every existing view, the A2A mapping and the home page's approve card work unchanged.
 
-- `signoff.py` adds `SignoffMixin` to `Bus`: `signoff_kinds()` / `set_signoff_kinds()` (a JSON list in the settings table), `needs_signoff(thread)` (per-task override first, then types), `require_signoff(thread, required)`, and `signoff_gate(...)`.
+- `signoff.py` adds `SignoffMixin`, which the router mixin inherits (sign-off is part of verification), so `Bus` gets it: `signoff_kinds()` / `set_signoff_kinds()` (a JSON list in the settings table), `needs_signoff(thread)` (per-task override first, then types), `require_signoff(thread, required)`, and `signoff_gate(...)`.
 - `router.apply_verdict` calls `signoff_gate` once, after recording the verdict in history and before acting on it. For an agent's approval of a task that needs sign-off, the gate hands the verdict to the owner and returns; for the owner's verdict, it marks the sign-off `signed` or `sent_back` and lets the normal path run. Because the agent's approval is still in history, the existing "did the human agree with the last agent reviewer" logic grades the reviewer.
 - Endpoints: `GET/PUT /v1/observe/signoff`, `POST /v1/observe/threads/{id}/signoff`. Settings dialog: "Check with me before these close" checkboxes.
 - Switching sign-off off for a task that is already waiting is refused (409): the owner approves or sends it back, so a decision is never made implicitly.

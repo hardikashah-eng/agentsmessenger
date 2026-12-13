@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from .signoff import SignoffMixin
 from .guards import Forbidden, GuardError, NotFound
 from .models import (AgentRecord, Envelope, EnvelopeIn, Intent, SkillCard, Thread, ThreadState, TERMINAL, estimate_tokens,
                      utcnow)
@@ -135,7 +136,7 @@ def reliability(stats: dict[str, float]) -> float:
     return (good + 1) / (good + bad + 2)
 
 
-class RouterMixin:  # pylint: disable=too-few-public-methods
+class RouterMixin(SignoffMixin):  # pylint: disable=too-few-public-methods  # sign-off is part of verification
     store: "Store"
     router: RouterConfig
     market: "MarketConfig"
