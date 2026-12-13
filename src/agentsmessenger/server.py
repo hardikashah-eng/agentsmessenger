@@ -32,9 +32,9 @@ from .quick_add import mount_quick_add
 from .guards import GuardError
 from . import onboard, pwa
 from .router import classify, reliability
+from .workload import mount_workload
 from .schedules import mount_schedules
 from .signing import generate_keypair
-from .workload import mount_workload
 from .models import (
     AgentCard, AgentRecord, ContextPack, Delivery, Envelope, EnvelopeIn, Intent, MemoryItem, MemoryShare, MemoryStub,
     MemoryWrite, Thread, ThreadState, Visibility, utcnow,
