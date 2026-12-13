@@ -9,6 +9,7 @@ import functools
 import random
 from typing import Any, Callable, TypeVar
 
+from .handoff import HandoffMixin
 from .guards import GuardConfig, GuardError, Guards, Forbidden, NotFound, UNTRUSTED_NOTICE, injection_flags
 from .market import MarketConfig, MarketMixin, label
 from .memory import MemoryMixin
@@ -37,7 +38,7 @@ def _serialized(fn: F) -> F:
     return wrapper  # type: ignore[return-value]
 
 
-class Bus(MemoryMixin, RouterMixin, MarketMixin):
+class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin):
     def __init__(self, store: Store | None = None, guard_config: GuardConfig | None = None,
                  signer: ServerSigner | None = None, require_signatures: bool = False,
                  router: RouterConfig | None = None, market: MarketConfig | None = None,
