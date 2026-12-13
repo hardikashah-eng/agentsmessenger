@@ -34,6 +34,7 @@ from . import onboard, pwa
 from .router import classify, reliability
 from .schedules import mount_schedules
 from .signing import generate_keypair
+from .workload import mount_workload
 from .models import (
     AgentCard, AgentRecord, ContextPack, Delivery, Envelope, EnvelopeIn, Intent, MemoryItem, MemoryShare, MemoryStub,
     MemoryWrite, Thread, ThreadState, Visibility, utcnow,
@@ -490,6 +491,8 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
         if not agent:
             raise HTTPException(404, "no such agent")
         return home.check(agent)
+
+    app.state.workload = mount_workload(app, bus, observer_auth)  # who's doing what, and work worth moving
 
     @app.post("/v1/observe/tasks", dependencies=[Depends(observer_auth)], status_code=201)
     def obs_new_task(body: TaskBody) -> dict[str, Any]:
