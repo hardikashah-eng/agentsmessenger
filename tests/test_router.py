@@ -254,9 +254,10 @@ def test_observer_verdict_and_assign_endpoints(env):
     assert r.status_code == 200 and r.json()["assigned_to"] == target.me()["id"]
     target.claim(tid)
     req = routed(target)[-1]["envelope"]
-    target.reply(req, "result", {"ok": True})
-    r = http.post(f"/v1/observe/threads/{tid}/verdict", json={"verdict": "reject", "notes": "needs tests"}, headers=h)
-    assert r.json()["state"] == "working"
+    result = target.reply(req, "result", {"ok": True})
+    r = http.post(f"/v1/observe/threads/{tid}/verdict",
+                  json={"verdict": "reject", "notes": "needs tests", "packet_seq": req["seq"], "result_seq": result["seq"]}, headers=h)
+    assert r.status_code == 200 and r.json()["state"] == "working"
     assert routed(target)[-1]["route"]["revision"]["feedback"] == "needs tests"
 
 
