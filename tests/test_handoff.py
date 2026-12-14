@@ -167,3 +167,27 @@ def test_hand_off_is_an_mcp_tool():
     server = build_server(Client(token="unused"))
     names = {t.name for t in asyncio.run(server.list_tools())}
     assert "hand_off" in names
+
+
+def test_observer_cannot_approve_replaced_handoff():
+    bus, http, agent = make_env(verify=True)
+    user = agent("user")
+    workers = [agent(f"worker-{i}", ["research"], cost=0.01 * i) for i in range(1, 4)]
+    first, second, third = workers
+    tid, _ = start(bus, user, first)
+    first.handoff(tid, "First review packet", to="worker-2")
+    packet = routed(second)[-1]["envelope"]["seq"]
+    second.claim(tid)
+    second.handoff(tid, "Replacement review packet", to="worker-3")
+    req = routed(third)[-1]["envelope"]
+    third.claim(tid)
+    third.reply(req, "result", {}, text="Revised findings")
+    current = bus.get_thread(tid).verification["result_seq"]
+    url = f"/v1/observe/threads/{tid}/verdict"
+    headers = {"Authorization": f"Bearer {OBS}"}
+    for old in ({}, {"packet_seq": packet, "result_seq": current}, {"packet_seq": req["seq"], "result_seq": current - 1}):
+        assert http.post(url, headers=headers, json={"verdict": "approve", **old}).status_code == 409
+        assert bus.get_thread(tid).state.value == "verifying"
+    approved = http.post(url, headers=headers, json={"verdict": "approve", "packet_seq": req["seq"], "result_seq": current})
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["state"] == "done"

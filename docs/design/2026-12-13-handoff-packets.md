@@ -63,3 +63,10 @@ sequenceDiagram
 
 - **Dumping work.** An agent could hand off everything it dislikes. Handoffs are recorded on the thread (`routing.handoffs`), so a future change can rate them; today they cost nothing.
 - **Leaking content to a new agent.** The packet only contains what the thread already shares with participants, and the next agent becomes a participant anyway when it is assigned.
+
+## Reviewing after a handoff
+
+The observer verdict sends the work-copy sequence (`packet_seq`) and the
+result sequence (`result_seq`) from the review screen. The server returns
+409 if either is stale or the current handoff has no new result. Reload and
+review the current result rather than repeating the previous decision.
