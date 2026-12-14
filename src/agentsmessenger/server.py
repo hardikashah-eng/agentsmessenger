@@ -78,6 +78,8 @@ class TaskBody(BaseModel):
 class VerdictBody(BaseModel):
     verdict: str
     notes: str = ""
+    packet_seq: int | None = Field(None, gt=0)
+    result_seq: int | None = Field(None, gt=0)
 
 
 class BidBody(BaseModel):
@@ -520,7 +522,7 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
     @app.post("/v1/observe/threads/{thread_id}/verdict", response_model=Thread, dependencies=[Depends(observer_auth)])
     def obs_verdict(thread_id: str, body: VerdictBody) -> Thread:
         """Approve or reject the latest result yourself (overrides any reviewer)."""
-        return bus.human_verdict(thread_id, body.verdict, body.notes)
+        return bus.human_verdict(thread_id, body.verdict, body.notes, packet_seq=body.packet_seq, result_seq=body.result_seq)
 
     mount_signoff(app, bus, observer_auth)  # which tasks wait for the owner's sign-off before they close
 

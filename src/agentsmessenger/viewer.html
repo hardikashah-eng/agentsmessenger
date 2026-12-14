@@ -281,6 +281,8 @@ function renderCoordination(t, id, box) {
     box.append(r);
   }
   const v = t.verification || {};
+  const work = Object.entries(t.routing?.messages || {}).filter(([, meta]) => meta.kind === "work");
+  const packetSeq = work.some(([, meta]) => meta.handoff) ? Math.max(...work.map(([seq]) => Number(seq))) : null;
   if (v.status || (!done && t.owner)) {
     const b = el("div", { class: "box" }, el("h3", {}, "Verification"),
       el("div", {}, v.status ? `${v.status}` + (v.verifier ? ` · reviewer: ${names[v.verifier] || v.verifier}` : "") : "Starts when the worker posts a result."));
@@ -288,11 +290,11 @@ function renderCoordination(t, id, box) {
       v.handoff_reason === "review_deadline" ? "Work submitted; automated verification expired. Human review required."
         : `Work submitted; awaiting verification. Review deadline: ${new Date(v.review_due_at).toLocaleString()}.`));
     for (const h of v.history || []) b.append(el("div", { class: "muted", style: "font-size:12px" }, `Round ${h.round}: ${names[h.verifier] || h.verifier} ${h.verdict || "no verdict"}${h.notes ? " — " + h.notes : ""}`));
-    if (!done && v.worker) {
+    if (!done && v.worker && (packetSeq === null || v.result_seq > packetSeq)) {
       const notes = el("input", { placeholder: "Notes for the worker (optional)", "aria-label": "Review notes", style: "flex:1 1 200px" });
       b.append(el("div", { class: "row", style: "margin-top:6px" }, notes,
-        el("button", { class: "primary", onclick: () => act(`/v1/observe/threads/${id}/verdict`, { verdict: "approve", notes: notes.value }) }, "Approve"),
-        el("button", { class: "warn", onclick: () => act(`/v1/observe/threads/${id}/verdict`, { verdict: "reject", notes: notes.value }) }, "Reject")));
+        el("button", { class: "primary", onclick: () => act(`/v1/observe/threads/${id}/verdict`, { verdict: "approve", notes: notes.value, packet_seq: packetSeq, result_seq: v.result_seq ?? null }) }, "Approve"),
+        el("button", { class: "warn", onclick: () => act(`/v1/observe/threads/${id}/verdict`, { verdict: "reject", notes: notes.value, packet_seq: packetSeq, result_seq: v.result_seq ?? null }) }, "Reject")));
     }
     box.append(b);
   }
