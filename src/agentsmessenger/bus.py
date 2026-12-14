@@ -448,6 +448,7 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin):
     tick = _serialized(RouterMixin.tick)
     assign = _serialized(RouterMixin.assign)
     human_verdict = _serialized(RouterMixin.human_verdict)
+    hand_off = _serialized(HandoffMixin.hand_off)
     remember = _serialized(MemoryMixin.remember)
     share_memory = _serialized(MemoryMixin.share_memory)
     forget = _serialized(MemoryMixin.forget)
