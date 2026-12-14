@@ -446,7 +446,7 @@ class A2AProxy:
             state, payload, body = task_outcome(timeline.snapshot())
             if not timeline.task_id:
                 raise RuntimeError("A2A stream returned no task")
-            result_tag = {"kind": "bridge_finished", "a2a_task_id": timeline.task_id, "a2a_state": state}
+            result_tag = {"kind": "bridge_finished", "a2a_task_id": timeline.task_id, "a2a_state": state, "evidence": "lookup-confirmed"}
             intent = "result" if state == "completed" else "ask_human" if state in {"input-required", "auth-required"} else "error"
             self.messenger.reply(request, intent, {**payload, "_a2a": result_tag},
                                  text=body or (None if intent == "result" else f"Remote A2A task: {state}"),
@@ -509,7 +509,7 @@ class A2AProxy:
         # If a task finishes in the snapshot/subscription race, the next GetTask settles it.
         deadline = time.monotonic() + self.max_wait
         while timeline.task_id and time.monotonic() < deadline:
-            timeline.ingest(self.remote.get(timeline.task_id))
+            timeline.ingest(self.remote.get(timeline.task_id), confirmed=True)
             if status_name(timeline.status) in STOP_STATES:
                 return
             try:
@@ -517,9 +517,10 @@ class A2AProxy:
             except (httpx.TransportError, ValueError, RuntimeError):
                 pass
             if status_name(timeline.status) in STOP_STATES:
-                # Fetch the authoritative complete artifact list even after a terminal stream frame.
-                timeline.ingest(self.remote.get(timeline.task_id))
-                return
+                # The stream can be ahead of the task store. Only lookup settles it.
+                timeline.ingest(self.remote.get(timeline.task_id), confirmed=True)
+                if status_name(timeline.status) in STOP_STATES:
+                    return
             time.sleep(self.poll_seconds)
         raise RuntimeError("A2A task did not finish within the reconciliation window")
 

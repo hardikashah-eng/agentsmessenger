@@ -145,6 +145,25 @@ async function renderThread(id) {
     el("p", { class: "muted" }, ctx.summary));
   if (Object.keys(t.blackboard).length) box.append(el("h2", {}, "Blackboard"), el("pre", {}, JSON.stringify(t.blackboard, null, 2)));
   renderCoordination(t, id, box);
+  if (t.blackboard.plan) {
+    const metrics = el("div", { class: "box" });
+    const load = el("button", { onclick: async () => {
+      load.disabled = true;
+      try {
+        const report = await api("/v1/observe/plans/reliability");
+        const failures = report.steps.filter((row) => (row.outcomes.failed || 0) > 0);
+        metrics.replaceChildren(el("h3", {}, "Recent plan step reliability"),
+          el("p", {}, `Scanned ${report.threads_scanned} recent threads · ${report.plans_by_status.failed || 0} failed plans`),
+          ...failures.slice(0, 8).map((row) => el("p", {}, `${row.text}: ${row.outcomes.failed} failed of ${row.completed_attempts} finished attempts`)));
+        if (!failures.length) metrics.append(el("p", {}, "No failed steps in this sample."));
+      } catch (err) {
+        metrics.append(el("p", {}, "Step reliability unavailable: " + err.message));
+        load.disabled = false;
+      }
+    } }, "Show recent step reliability");
+    metrics.append(load);
+    box.append(metrics);
+  }
   if (ctx.memory && ctx.memory.length) {
     box.append(el("h2", { style: "margin-top:12px" }, "Shared memory"));
     for (const m of ctx.memory) {
@@ -160,6 +179,10 @@ async function renderThread(id) {
   box.append(el("h2", { style: "margin-top:12px" }, "Messages"));
   for (const d of msgs) {
     const e = d.envelope; const det = el("pre", { hidden: "" }, JSON.stringify({ intent: e.intent, to: e.to, payload: e.payload, artifacts: e.artifacts, memory_refs: e.memory_refs, cost_usd: e.cost_usd, in_reply_to: e.in_reply_to }, null, 2));
+    const a2a = e.payload?._a2a;
+    const evidence = a2a?.evidence === "lookup-confirmed" ? "Remote lookup confirmed: " + a2a.a2a_state
+      : a2a?.kind === "task_status" ? "Remote update (provisional): " + a2a.state
+      : a2a?.kind === "task_artifact" ? "Remote artifact noticed (provisional)" : "";
     box.append(el("div", { class: "msg" },
       el("div", { class: "head" }, el("span", { class: "mono muted" }, "#" + e.seq), el("span", { class: "badge" }, e.intent),
         el("strong", {}, names[e.sender] || e.sender), e.to.capability ? el("span", { class: "muted" }, "→ " + e.to.capability) : null,
@@ -168,7 +191,7 @@ async function renderThread(id) {
         e.verified ? el("span", { class: "badge", title: "Signature verified against the sender's registered key" }, "signed ✓") : null,
         e.memory_refs && e.memory_refs.length ? el("span", { class: "badge", title: "Shared memory by reference" }, "memory ×" + e.memory_refs.length) : null,
         el("button", { onclick: () => det.toggleAttribute("hidden") }, "Envelope")),
-      el("div", { style: "margin-top:4px;white-space:pre-wrap" }, e.text || el("span", { class: "muted" }, "(no prose; see envelope)")),
+      el("div", { style: "margin-top:4px;white-space:pre-wrap" }, evidence && el("div", {}, evidence), e.text || el("span", { class: "muted" }, "(no prose; see envelope)")),
       d.notice && d.notice.includes("Flagged") ? el("div", { class: "flag" }, d.notice.split("Flagged phrases:")[1] ? "Possible injection: " + d.notice.split("Flagged phrases:")[1] : "") : null,
       det));
   }
