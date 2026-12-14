@@ -330,6 +330,26 @@ class Planner:
                          head + answer, intent=Intent.result)
 
     # ------------------------------------------------------------ display
+    def reliability(self, limit: int) -> dict[str, Any]:
+        """Attempt outcomes for identical step instructions in recent stored threads."""
+        threads = self.store.list_threads(limit)
+        plans: dict[str, int] = {}
+        steps: dict[str, dict[str, Any]] = {}
+        for thread in threads:
+            plan = thread.blackboard.get("plan")
+            if not plan:
+                continue
+            status = plan["status"]
+            plans[status] = plans.get(status, 0) + 1
+            for step in plan["steps"]:
+                key = step["text"].strip()
+                counts = steps.setdefault(key, {})
+                state = step["state"]
+                counts[state] = counts.get(state, 0) + 1
+        rows = [{"text": text, "outcomes": counts, "completed_attempts": counts.get(DONE, 0) + counts.get(FAILED, 0)}
+                for text, counts in sorted(steps.items(), key=lambda item: (-item[1].get(FAILED, 0), item[0]))]
+        return {"threads_scanned": len(threads), "scan_limit": limit, "plans_by_status": plans, "steps": rows}
+
     def view(self, thread_id: str) -> dict[str, Any]:
         t = self.bus.get_thread(thread_id)
         plan = t.blackboard.get("plan")
@@ -370,6 +390,11 @@ def mount_planner(app: FastAPI, bus: Bus, observer_auth: Callable[..., None]) ->
     def start_plan(body: PlanIn) -> dict[str, Any]:
         """Split a big ask into routed steps and merge the results into one answer."""
         return planner.start(body)
+
+    @app.get("/v1/observe/plans/reliability", dependencies=auth)
+    def plan_reliability(limit: int = 100) -> dict[str, Any]:
+        """Show step outcomes separately from plan outcomes within a bounded thread sample."""
+        return planner.reliability(min(500, max(1, limit)))
 
     @app.get("/v1/observe/plans/{thread_id}", dependencies=auth)
     def get_plan(thread_id: str) -> dict[str, Any]:

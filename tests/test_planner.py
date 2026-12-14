@@ -250,3 +250,26 @@ def test_merge_goes_to_a_summarizer_even_when_results_mention_code(env):
     planner.tick()
     merge = bus.get_thread(planner.view(pid)["merge_thread"])
     assert merge.capability == "summarize" and merge.assigned_to == helper.me()["id"]
+
+
+def test_plan_reliability_counts_repeated_failed_steps_separately(env):
+    _, http, helper, planner = env
+    for _ in range(2):
+        response = http.post("/v1/observe/plans", headers=H,
+                             json={"text": "Repeated work", "steps": ["Research pricing", "Draft a note"], "merge": "stitch"})
+        assert response.status_code == 201
+        tid = response.json()["thread_id"]
+        failed, succeeded = [s["thread_id"] for s in steps_of(planner, tid)]
+        helper.claim(failed)
+        helper.set_state(failed, "failed")
+        work(helper, succeeded, "Done")
+        planner.tick()
+    response = http.get("/v1/observe/plans/reliability", headers=H)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["plans_by_status"] == {"failed": 2}
+    assert body["steps"] == [
+        {"text": "Research pricing", "outcomes": {"failed": 2}, "completed_attempts": 2},
+        {"text": "Draft a note", "outcomes": {"done": 2}, "completed_attempts": 2},
+    ]
+    assert http.get("/v1/observe/plans/reliability").status_code in (401, 403)

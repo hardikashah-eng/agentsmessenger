@@ -80,7 +80,7 @@ class Timeline:
                              idempotency_key=key)
         self._sent.add(key)
 
-    def ingest(self, value: dict[str, Any]) -> None:
+    def ingest(self, value: dict[str, Any], *, confirmed: bool = False) -> None:
         kind, event = kind_value(value)
         task_id = event.get("id") if kind == "task" else event.get("taskId")
         if not isinstance(task_id, str) or not task_id or len(task_id) > 512:
@@ -90,8 +90,13 @@ class Timeline:
         if not self.task_id:
             self.task_id = task_id
             self.post("task_started", task_id, {})
+        if confirmed and kind != "task":
+            raise ValueError("A2A lookup did not return a task snapshot")
         if kind == "task":
-            self._chunks.clear()  # Snapshots are authoritative after reconnect.
+            self._chunks.clear()
+            # Legacy peers may omit the list. An explicit empty list is authoritative.
+            if confirmed and "artifacts" in event:
+                self.artifacts.clear()
             for artifact in event.get("artifacts") or []:
                 self._remember_artifact(artifact)
         elif kind == "artifact-update":
@@ -100,15 +105,16 @@ class Timeline:
             raise ValueError("unrecognized A2A task event")
         status = event.get("status")
         if isinstance(status, dict) and status_name(status):
-            self._ingest_status(status)
+            self._ingest_status(status, confirmed=confirmed)
+        elif confirmed:
+            raise ValueError("A2A lookup task snapshot has no status")
 
-    def _ingest_status(self, status: dict[str, Any]) -> None:
-        if status_name(self.status) in STOP_STATES:
-            return
+    def _ingest_status(self, status: dict[str, Any], *, confirmed: bool) -> None:
         self.status = status
         state = status_name(status)
-        # Emit a state transition once per task; reported terminal state remains on the task result.
-        self.post("task_status", state, {"state": state})
+        # Intermediate remote state is never the final outcome in the observer.
+        if state not in STOP_STATES or not confirmed:
+            self.post("task_status", state, {"state": state, "evidence": "provisional"})
 
     def _remember_artifact(self, artifact: dict[str, Any]) -> None:
         art_id = artifact.get("artifactId")

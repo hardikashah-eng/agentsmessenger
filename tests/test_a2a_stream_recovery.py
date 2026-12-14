@@ -68,7 +68,7 @@ def test_finished_while_disconnected_is_reconciled_twice_without_duplicates(tmp_
         own = [m for m in history if m["sender"] == messenger.me()["id"]]
         tags = [m["payload"]["_a2a"] for m in own if "_a2a" in m["payload"]]
         assert sum(t["kind"] == "task_artifact" for t in tags) == 1
-        assert sum(t.get("state") == "completed" for t in tags) == 1
+        assert [t["a2a_state"] for t in tags if t.get("evidence") == "lookup-confirmed"] == ["completed"]
         assert [m["text"] for m in own if m["intent"] == "result"] == ["fixture answer"]
 
 
@@ -183,3 +183,36 @@ def test_stream_requires_exact_media_type():
     remote = A2AClient(PEER, http=httpx.Client(transport=httpx.MockTransport(peer)))
     with pytest.raises(ValueError, match="did not return SSE"):
         list(remote.subscribe("task-1"))
+
+
+def test_stream_terminal_is_provisional_until_lookup_agrees(tmp_path):
+    replies = 0
+
+    def peer(req):
+        nonlocal replies
+        if req.method == "GET":
+            return httpx.Response(200, json={"capabilities": {"streaming": True},
+                                            "supportedInterfaces": [{"protocolBinding": "JSONRPC", "protocolVersion": "1.0"}]})
+        body = json.loads(req.content)
+        if body["method"] != "GetTask":
+            return _sse(req, [{"task": _task("COMPLETED", [ART])}])
+        replies += 1
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"],
+                                        "result": _task("WORKING") if replies < 3 else _task("FAILED")})
+
+    bus = Bus(Store(str(tmp_path / "amsg.db")), router=RouterConfig(verify=False))
+    with TestClient(create_app(bus, observer_token="test-obs", tick_seconds=0)) as local:
+        caller = Client(http=local, token="test-obs")
+        caller.register("caller", [])
+        messenger = Client(http=local, token="test-obs")
+        messenger.register("proxy", ["research"], a2a_url=PEER)
+        req = caller.request("research", {"topic": "fixture"})
+        remote = A2AClient(PEER, http=httpx.Client(transport=httpx.MockTransport(peer)))
+        remote.card()
+        A2AProxy(messenger, remote, poll_seconds=0).handle({"envelope": req})
+
+        assert replies == 3
+        assert messenger.thread(req["thread_id"])["state"] == "failed"
+        tags = [d["envelope"]["payload"].get("_a2a", {}) for d in messenger.messages(req["thread_id"])]
+        assert any(t.get("state") == "completed" and t.get("evidence") == "provisional" for t in tags)
+        assert [t["a2a_state"] for t in tags if t.get("evidence") == "lookup-confirmed"] == ["failed"]
