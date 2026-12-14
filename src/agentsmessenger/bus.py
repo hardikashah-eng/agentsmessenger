@@ -194,7 +194,10 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin):
                 self.maybe_verify(sender, t, stored)
         elif t.state == ThreadState.verifying and v.get("verifier") == HUMAN and v.get("status") == "pending":
             verdict = self.parse_verdict(stored)
-            if verdict:
+            if verdict and self.handoff_review_seq(t) is not None:
+                self._system(t.id, {"event": "review_requires_handoff_snapshot"},
+                             "No decision recorded. Use the review controls to judge the latest handoff result.")
+            elif verdict:
                 notes = (stored.text or "").split(":", 1)[1].strip() if ":" in (stored.text or "") else ""
                 self.apply_verdict(t, HUMAN, verdict, notes)
 

@@ -188,6 +188,8 @@ def test_observer_cannot_approve_replaced_handoff():
     for old in ({}, {"packet_seq": packet, "result_seq": current}, {"packet_seq": req["seq"], "result_seq": current - 1}):
         assert http.post(url, headers=headers, json={"verdict": "approve", **old}).status_code == 409
         assert bus.get_thread(tid).state.value == "verifying"
+    http.post(f"/v1/observe/threads/{tid}/messages", headers=headers, json={"text": "approve: old details"})
+    assert bus.get_thread(tid).state.value == "verifying"
     approved = http.post(url, headers=headers, json={"verdict": "approve", "packet_seq": req["seq"], "result_seq": current})
     assert approved.status_code == 200, approved.text
     assert approved.json()["state"] == "done"
