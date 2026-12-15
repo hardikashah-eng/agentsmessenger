@@ -296,6 +296,16 @@ class Store:
             self._db.execute("INSERT INTO settings(key, value) VALUES (?,?) "
                              "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
 
+    def settings_with_prefix(self, prefix: str) -> list[tuple[str, str]]:
+        """All settings whose key starts with prefix (a literal prefix, not a LIKE pattern)."""
+        rows = self._db.execute("SELECT key, value FROM settings WHERE substr(key, 1, ?) = ? ORDER BY key",
+                                (len(prefix), prefix)).fetchall()
+        return [(r["key"], r["value"]) for r in rows]
+
+    def delete_setting(self, key: str) -> None:
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM settings WHERE key=?", (key,))
+
     # ------------------------------------------------------------ pairing
     def save_pairing(self, code: str, agent_id: str, expires_at: datetime) -> None:
         with self._lock, self._db:

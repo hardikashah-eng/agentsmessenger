@@ -140,8 +140,9 @@ function mainScreen() {
     el("main", {}, el("div", { id: "banners" }),
       el("div", { class: "grid" },
         el("div", {}, askCard(), el("div", { id: "waiting" }), el("div", { id: "progress" }), el("div", { id: "done" })),
-        el("div", {}, el("div", { id: "agents" })))));
+        el("div", {}, el("div", { id: "agents" }), el("div", { id: "schedules" })))));
   refresh();
+  loadSchedules();
   try { es = new EventSource("/v1/observe/stream?after=-1"); es.addEventListener("envelope", kick); } catch (e) {}
   pollT = setInterval(refresh, 20000);
 }
@@ -153,14 +154,24 @@ function askCard() {
   const pref = el("select", { id: "pref", style: "width:auto" }, el("option", { value: "" }, "Best overall"),
     el("option", { value: "quality" }, "Best quality"), el("option", { value: "cheapest" }, "Cheapest"), el("option", { value: "fastest" }, "Fastest"));
   const msg = el("span", { class: "muted small" });
+  const split = el("input", { type: "checkbox", id: "split" });
   const send = el("button", { class: "primary", onclick: async () => {
     if (ta.value.trim().length < 3) return;
     send.disabled = true; msg.textContent = "";
-    try { await api("/v1/observe/tasks", "POST", { text: ta.value.trim(), prefer: pref.value || null }); ta.value = ""; msg.textContent = "Sent. It shows up under In progress."; refresh(); }
+    const body = { text: ta.value.trim(), prefer: pref.value || null };
+    try {
+      if (split.checked) {
+        try { const p = await api("/v1/observe/plans", "POST", body); msg.textContent = `Split into ${p.steps.length} steps. Each goes to the best agent; you get one combined answer.`; }
+        catch (e) { if (e.status !== 422) throw e; await api("/v1/observe/tasks", "POST", body); msg.textContent = "No separate steps found, so it was sent as one task."; }
+      } else { await api("/v1/observe/tasks", "POST", body); msg.textContent = "Sent. It shows up under In progress."; }
+      ta.value = ""; refresh();
+    }
     catch (e) { msg.textContent = e.message; } finally { send.disabled = false; }
   } }, "Send to my agents");
   return el("section", { class: "card" }, el("h2", {}, "Ask your agents"), ta,
-    el("div", { class: "row", style: "margin-top:10px" }, msg, el("span", { class: "spacer" }), pref, send));
+    el("div", { class: "row", style: "margin-top:10px" }, msg, el("span", { class: "spacer" }),
+      el("label", { for: "split", class: "small", style: "margin:0;font-weight:500", title: "For asks with several parts: a list, or 'do this, then that'" }, split, " Split into steps"),
+      pref, send));
 }
 
 async function refresh() {
@@ -339,6 +350,50 @@ function watch(name, status) {
     } catch (e) {}
   };
   watchT = setInterval(tick, 4000); tick();
+}
+
+/* -------------------------------------------------------- repeating tasks */
+const TZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (e) { return null; } })();
+const LAST = { sent: "Last run sent", skipped: "Last run skipped", no_agent: "Last run found no agent", error: "Last run failed" };
+async function loadSchedules() {
+  let list;
+  try { list = await api("/v1/observe/schedules"); } catch (e) { return; }
+  const box = el("section", { class: "card" }, el("div", { class: "row", style: "margin-bottom:12px" },
+    el("h2", { style: "margin:0" }, "Repeating tasks"), el("span", { class: "spacer" }),
+    el("button", { class: "small", onclick: scheduleDialog }, "+ Repeat a task")));
+  if (!list.length) box.append(el("div", { class: "empty" }, "Nothing repeats yet. For example: every weekday at 8am, summarize my inbox."));
+  for (const s of list) {
+    const act = (path, method = "POST") => async () => { try { await api(`/v1/observe/schedules/${s.id}${path}`, method); } catch (e) { alert(e.message); } loadSchedules(); refresh(); };
+    box.append(el("div", { class: "item" }, el("div", { class: "t" }, s.task.length > 90 ? s.task.slice(0, 89) + "…" : s.task),
+      el("div", { class: "s" }, s.description + (s.tz ? " (" + s.tz + ")" : "") + " · " + (s.paused ? "Paused" : "Next: " + (s.next_run_local || "—"))),
+      s.last_status ? el("div", { class: "s" }, (LAST[s.last_status] || s.last_status) + (s.last_error ? ": " + s.last_error : "")) : null,
+      el("div", { class: "row", style: "margin-top:6px" },
+        el("button", { class: "small", onclick: act(s.paused ? "/resume" : "/pause") }, s.paused ? "Resume" : "Pause"),
+        el("button", { class: "small", onclick: act("/run") }, "Run now"),
+        el("button", { class: "small", onclick: () => { if (confirm("Stop repeating this task?")) act("", "DELETE")(); } }, "Delete"))));
+  }
+  document.getElementById("schedules").replaceChildren(box);
+}
+function scheduleDialog() {
+  const task = el("textarea", { id: "stask", placeholder: "What should your agents do? For example: summarize my inbox and list anything urgent." });
+  const when = el("input", { type: "text", id: "swhen", placeholder: "every weekday at 8am" });
+  const hint = el("div", { class: "muted small", style: "margin-top:6px" }, "Try: every day at 7:30am · every monday and thursday at 5pm · every 2 hours · every month on the 1st at 9am");
+  const err = el("div", { class: "err" });
+  let t = null;
+  when.addEventListener("input", () => { clearTimeout(t); t = setTimeout(async () => {
+    if (when.value.trim().length < 3) return hint.textContent = "";
+    try { const p = await api("/v1/observe/schedules/preview", "POST", { when: when.value, tz: TZ }); err.textContent = "";
+      hint.textContent = p.description + " (" + p.tz + "). Next: " + p.next_runs_local.slice(0, 3).join(" · "); }
+    catch (e) { hint.textContent = ""; err.textContent = e.message; } }, 350); });
+  const save = el("button", { class: "primary", onclick: async () => {
+    save.disabled = true; err.textContent = "";
+    try { await api("/v1/observe/schedules", "POST", { task: task.value.trim(), when: when.value.trim(), tz: TZ }); closeDialog(); loadSchedules(); }
+    catch (e) { err.textContent = e.message; save.disabled = false; }
+  } }, "Repeat it");
+  openDialog(el("h3", {}, "Repeat a task"), el("label", { for: "stask" }, "Task"), task,
+    el("label", { for: "swhen" }, "When"), when, hint, err,
+    el("div", { class: "row end", style: "margin-top:16px" }, el("button", { onclick: closeDialog }, "Cancel"), save));
+  task.focus();
 }
 
 /* --------------------------------------------------------------- settings */

@@ -102,6 +102,9 @@ def _matching_cap(agent: AgentRecord, kind: str) -> str | None:
     return None
 
 
+matching_capability = _matching_cap  # public name, for the planner
+
+
 # ----------------------------------------------------------------- scoring
 
 WEIGHTS = {
