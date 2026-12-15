@@ -22,11 +22,13 @@ from .home import Home
 from .oauth import mount_oauth, public_url
 from .owner import Owner, mount_owner
 from .plain_ask import mount_plain_ask
+from .planner import mount_planner
 from .remote_mcp import mount_remote_mcp
 from .bus import HUMAN, Bus, Forbidden, NotFound
 from .guards import GuardError
 from . import onboard
 from .router import classify, reliability
+from .schedules import mount_schedules
 from .signing import generate_keypair
 from .models import (
     AgentCard, AgentRecord, ContextPack, Delivery, Envelope, EnvelopeIn, Intent, MemoryItem, MemoryShare, MemoryStub,
@@ -126,8 +128,10 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
                 await asyncio.sleep(tick_seconds)
                 try:
                     bus.tick()
+                    app.state.scheduler.safe_tick()  # recurring tasks that came due
                 except Exception:  # pylint: disable=broad-exception-caught  # keep the loop alive; log and retry
                     log.exception("router tick failed")
+                app.state.planner.safe_tick()  # task breakdown: start ready steps, merge finished plans
         task = asyncio.create_task(ticker()) if tick_seconds > 0 else None
         async with AsyncExitStack() as stack:
             if app.state.mcp_run is not None:  # the remote MCP endpoint's session manager
@@ -533,7 +537,9 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
         return _page("viewer.html")
 
     mount_a2a(app, bus)
+    app.state.scheduler = mount_schedules(app, bus, observer_auth)
     mount_owner(app, owner)
+    app.state.planner = mount_planner(app, bus, observer_auth)
     mount_oauth(app, bus, is_observer, owner)
     app.state.mcp_run = mount_remote_mcp(app, bus)
     return app

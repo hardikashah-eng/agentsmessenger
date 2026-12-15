@@ -9,6 +9,7 @@ from typing import Any
 
 from .bus import Bus
 from .models import AgentRecord, Envelope, Intent, Thread, ThreadState, utcnow
+from .planner import progress as plan_progress
 
 HUMAN = "human"
 LIVE = (ThreadState.open, ThreadState.claimed, ThreadState.working, ThreadState.verifying, ThreadState.paused)
@@ -61,6 +62,9 @@ class Home:
 
     def status_line(self, t: Thread) -> str:
         st = t.state
+        plan = t.blackboard.get("plan")
+        if plan and st in (ThreadState.open, ThreadState.working):
+            return plan_progress(plan)
         if st == ThreadState.open:
             if t.assigned_to:
                 return f"Waiting for {self._name(t.assigned_to)} to pick it up"
