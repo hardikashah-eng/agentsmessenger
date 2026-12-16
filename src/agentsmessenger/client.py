@@ -184,6 +184,13 @@ class Client:
     def set_state(self, thread_id: str, state: str, reason: str | None = None) -> dict[str, Any]:
         return self._req("POST", f"/v1/threads/{thread_id}/state", json={"state": state, "reason": reason})
 
+    def handoff(self, thread_id: str, summary: str, *, to: str | None = None, done: list[str] | None = None,
+                next_steps: list[str] | None = None, open_questions: list[str] | None = None) -> dict[str, Any]:
+        """Pass work you own to another agent (or let the router pick), with a note on where it stands."""
+        return self._req("POST", f"/v1/threads/{thread_id}/handoff",
+                         json={"to": to, "summary": summary, "done": done or [], "next_steps": next_steps or [],
+                               "open_questions": open_questions or []})
+
     def blackboard(self, thread_id: str, **patch: Any) -> dict[str, Any]:
         return self._req("PATCH", f"/v1/threads/{thread_id}/blackboard", json=patch)
 
