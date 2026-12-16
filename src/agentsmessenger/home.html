@@ -276,7 +276,28 @@ function renderAgents() {
       checks));
   }
   box.append(grid);
-  document.getElementById("agents").replaceChildren(box);
+  const load = el("div");
+  document.getElementById("agents").replaceChildren(box, load);
+  if (a.length) renderWorkload(load);
+}
+// Who's doing what: each agent's workload, and tasks worth moving off a stuck or overloaded agent.
+const LOAD_TONE = { Stuck: "var(--bad)", Overloaded: "var(--warn)", Busy: "var(--accent)", Idle: "var(--ok)" };
+async function renderWorkload(slot) {
+  let w; try { w = await api("/v1/observe/workload"); } catch (e) { return; }
+  const box = el("section", { class: "card" }, el("h2", {}, "Who's doing what"));
+  for (const r of w.agents) box.append(el("div", { class: "item" },
+    el("div", { class: "t" }, r.name, " ", el("span", { class: "small", style: "color:" + (LOAD_TONE[r.status] || "inherit") },
+      r.status + (r.why ? " · " + r.why : ""))),
+    el("div", { class: "s" }, r.headline)));
+  for (const sg of w.suggestions) {
+    const b = el("button", { class: "small", onclick: async () => {
+      b.disabled = true;
+      try { await api(`/v1/observe/threads/${sg.thread_id}/assign`, "POST", { agent: sg.to }); } catch (e) { alert(e.message); }
+      refresh(); } }, "Move to " + sg.to);
+    box.append(el("div", { class: "item" }, el("div", { class: "t" }, "Suggestion: " + sg.subject),
+      el("div", { class: "s" }, sg.why), el("div", { class: "row", style: "margin-top:6px" }, b)));
+  }
+  slot.replaceChildren(box);
 }
 async function showCheck(g, box) {
   if (!box.hidden) { box.hidden = true; return; }

@@ -33,7 +33,7 @@ See [ROADMAP.md](ROADMAP.md) for where it's going, including the enterprise laye
 3. **Click "+ Connect an agent"** and pick ChatGPT, Meta Muse, Claude Code, Claude Desktop, Codex or something else. ChatGPT asks you to click Allow; Muse gets one prompt to paste. Each agent's dot turns green when it connects.
 4. **Type a task** in "Ask your agents". The best agent does it, another checks it, and anything that needs you shows up under "Waiting on you".
 
-The home page speaks plain language. The detailed view of every thread and message is one click away under **Advanced view**.
+The home page speaks plain language. **Who's doing what** shows each agent's workload (waiting, working, reviewing, done today) and suggests moving work off a stuck or overloaded agent ([design](docs/design/2026-12-13-workload.md)). The detailed view of every thread and message is one click away under **Advanced view**.
 
 ---
 
