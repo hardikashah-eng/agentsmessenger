@@ -2,7 +2,15 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f5f4f0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#161614" media="(prefers-color-scheme: dark)">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Messenger">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
 <title>Agents Messenger</title>
 <style>
 :root{--bg:#f5f4f0;--card:#fff;--ink:#1c1c1a;--muted:#66655f;--line:#e3e1da;--accent:#2f5bd3;--accent-ink:#fff;
@@ -53,6 +61,25 @@ ol.steps{padding-left:20px;margin:10px 0}ol.steps li{margin:6px 0}
 .spin{width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:s 1s linear infinite}
 @keyframes s{to{transform:rotate(360deg)}}
 details summary{cursor:pointer;color:var(--muted);font-size:14px}
+/* Phones: thumb-sized targets, no zoom on focus, what needs you first, dialogs as bottom sheets. */
+@media (max-width:600px){
+body{font-size:16px;-webkit-text-size-adjust:100%}
+header{padding:10px max(14px,env(safe-area-inset-right)) 10px max(14px,env(safe-area-inset-left));padding-top:max(10px,env(safe-area-inset-top));gap:4px;flex-wrap:wrap}
+header h1{font-size:16px;min-width:100%;margin-bottom:2px}header a,header button.link{font-size:14px;min-height:44px;display:inline-flex;align-items:center;padding:0 10px 0 0}
+main{padding:12px max(12px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
+.grid{gap:0}.grid>div:first-child{display:flex;flex-direction:column}.grid>div:first-child>#waiting{order:-1}
+.card{padding:14px;margin-bottom:14px;border-radius:14px}
+button{min-height:44px;padding:10px 16px}button.small{min-height:44px;padding:8px 14px;font-size:14px}
+textarea,input[type=text],input[type=password],select{font-size:16px;min-height:44px}
+.row{gap:8px}.row>select{flex:1 1 auto}.row>button.primary{flex:1 1 100%}
+.item .s{font-size:14px}.result{max-height:180px}
+.agents{grid-template-columns:1fr}.tiles{grid-template-columns:1fr 1fr}
+.chip{min-height:40px;padding:8px 14px}
+dialog{width:100%;max-width:100%;max-height:92dvh;margin:auto 0 0;border-radius:18px 18px 0 0}
+.dlg{padding:18px 16px max(18px,env(safe-area-inset-bottom))}
+.center{margin:6vh 12px}
+}
+@media (hover:none){button:active,.tile:active{filter:brightness(.94)}}
 </style>
 </head>
 <body>
@@ -140,8 +167,9 @@ function mainScreen() {
     el("main", {}, el("div", { id: "banners" }),
       el("div", { class: "grid" },
         el("div", {}, askCard(), el("div", { id: "waiting" }), el("div", { id: "progress" }), el("div", { id: "done" })),
-        el("div", {}, el("div", { id: "agents" })))));
+        el("div", {}, el("div", { id: "agents" }), el("div", { id: "schedules" })))));
   refresh();
+  loadSchedules();
   try { es = new EventSource("/v1/observe/stream?after=-1"); es.addEventListener("envelope", kick); } catch (e) {}
   pollT = setInterval(refresh, 20000);
 }
@@ -153,14 +181,24 @@ function askCard() {
   const pref = el("select", { id: "pref", style: "width:auto" }, el("option", { value: "" }, "Best overall"),
     el("option", { value: "quality" }, "Best quality"), el("option", { value: "cheapest" }, "Cheapest"), el("option", { value: "fastest" }, "Fastest"));
   const msg = el("span", { class: "muted small" });
+  const split = el("input", { type: "checkbox", id: "split" });
   const send = el("button", { class: "primary", onclick: async () => {
     if (ta.value.trim().length < 3) return;
     send.disabled = true; msg.textContent = "";
-    try { await api("/v1/observe/tasks", "POST", { text: ta.value.trim(), prefer: pref.value || null }); ta.value = ""; msg.textContent = "Sent. It shows up under In progress."; refresh(); }
+    const body = { text: ta.value.trim(), prefer: pref.value || null };
+    try {
+      if (split.checked) {
+        try { const p = await api("/v1/observe/plans", "POST", body); msg.textContent = `Split into ${p.steps.length} steps. Each goes to the best agent; you get one combined answer.`; }
+        catch (e) { if (e.status !== 422) throw e; await api("/v1/observe/tasks", "POST", body); msg.textContent = "No separate steps found, so it was sent as one task."; }
+      } else { await api("/v1/observe/tasks", "POST", body); msg.textContent = "Sent. It shows up under In progress."; }
+      ta.value = ""; refresh();
+    }
     catch (e) { msg.textContent = e.message; } finally { send.disabled = false; }
   } }, "Send to my agents");
   return el("section", { class: "card" }, el("h2", {}, "Ask your agents"), ta,
-    el("div", { class: "row", style: "margin-top:10px" }, msg, el("span", { class: "spacer" }), pref, send));
+    el("div", { class: "row", style: "margin-top:10px" }, msg, el("span", { class: "spacer" }),
+      el("label", { for: "split", class: "small", style: "margin:0;font-weight:500", title: "For asks with several parts: a list, or 'do this, then that'" }, split, " Split into steps"),
+      pref, send));
 }
 
 async function refresh() {
@@ -174,6 +212,8 @@ function renderBanners() {
 }
 function renderWaiting() {
   const w = data.waiting_on_you;
+  document.title = (w.length ? `(${w.length}) ` : "") + "Agents Messenger";
+  try { if (navigator.setAppBadge) w.length ? navigator.setAppBadge(w.length) : navigator.clearAppBadge(); } catch (e) {}
   const box = el("section", { class: "card" }, el("h2", {}, "Waiting on you", w.length ? el("span", { class: "count" }, w.length) : null));
   if (!w.length) box.append(el("div", { class: "empty" }, "Nothing needs you right now."));
   for (const t of w) {
@@ -200,15 +240,16 @@ function renderProgress() {
   const box = el("section", { class: "card" }, el("h2", {}, "In progress", p.length ? el("span", { class: "count" }, p.length) : null));
   if (!p.length) box.append(el("div", { class: "empty" }, "No tasks running. Ask your agents for something above."));
   for (const t of p) box.append(el("div", { class: "item" }, el("div", { class: "t" }, t.subject),
-    el("div", { class: "s" }, t.status + " · asked by " + t.from + " · " + t.updated)));
+    el("div", { class: "s" }, t.status + " · asked by " + t.from + " · " + t.updated + (t.cost ? " · " + t.cost : ""))));
   document.getElementById("progress").replaceChildren(box);
 }
 function renderDone() {
   const d = data.done;
   if (!d.length) return document.getElementById("done").replaceChildren();
-  const box = el("section", { class: "card" }, el("h2", {}, "Recently finished"));
+  const box = el("section", { class: "card" }, el("h2", {}, "Recently finished"),
+    data.spend && data.spend.week_usd > 0 ? el("div", { class: "muted small", style: "margin:-6px 0 8px", title: "What your agents reported spending" }, "Spent: " + data.spend.headline) : null);
   for (const t of d) box.append(el("div", { class: "item" },
-    el("div", { class: "t" }, (t.ok ? "✓ " : "✗ ") + t.subject), el("div", { class: "s" }, t.status + " · " + t.updated),
+    el("div", { class: "t" }, (t.ok ? "✓ " : "✗ ") + t.subject), el("div", { class: "s" }, t.status + " · " + t.updated + (t.cost ? " · " + t.cost : "")),
     t.result ? el("details", {}, el("summary", {}, "Show result"), el("div", { class: "result" }, t.result)) : null));
   document.getElementById("done").replaceChildren(box);
 }
@@ -227,6 +268,8 @@ function renderAgents() {
     grid.append(el("div", { class: "agent" },
       el("div", { class: "n" }, el("span", { class: "dot " + level, title: level }), g.name),
       el("div", { class: "k" }, (KIND_LABEL[g.kind] || g.vendor || "Agent") + " · seen " + g.last_seen),
+      g.good_at ? el("div", { class: "small", title: g.good_at.examples.length ? "For example: " + g.good_at.examples.join(" · ") : "" },
+        "Good at: " + g.good_at.summary) : null,
       el("div", { class: "small", style: "margin:6px 0" }, g.paused ? "Paused" : g.headline),
       el("div", { class: "row" },
         el("button", { class: "small", onclick: () => showCheck(g, checks) }, "Check connection"),
@@ -320,6 +363,50 @@ function watch(name, status) {
   watchT = setInterval(tick, 4000); tick();
 }
 
+/* -------------------------------------------------------- repeating tasks */
+const TZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (e) { return null; } })();
+const LAST = { sent: "Last run sent", skipped: "Last run skipped", no_agent: "Last run found no agent", error: "Last run failed" };
+async function loadSchedules() {
+  let list;
+  try { list = await api("/v1/observe/schedules"); } catch (e) { return; }
+  const box = el("section", { class: "card" }, el("div", { class: "row", style: "margin-bottom:12px" },
+    el("h2", { style: "margin:0" }, "Repeating tasks"), el("span", { class: "spacer" }),
+    el("button", { class: "small", onclick: scheduleDialog }, "+ Repeat a task")));
+  if (!list.length) box.append(el("div", { class: "empty" }, "Nothing repeats yet. For example: every weekday at 8am, summarize my inbox."));
+  for (const s of list) {
+    const act = (path, method = "POST") => async () => { try { await api(`/v1/observe/schedules/${s.id}${path}`, method); } catch (e) { alert(e.message); } loadSchedules(); refresh(); };
+    box.append(el("div", { class: "item" }, el("div", { class: "t" }, s.task.length > 90 ? s.task.slice(0, 89) + "…" : s.task),
+      el("div", { class: "s" }, s.description + (s.tz ? " (" + s.tz + ")" : "") + " · " + (s.paused ? "Paused" : "Next: " + (s.next_run_local || "—"))),
+      s.last_status ? el("div", { class: "s" }, (LAST[s.last_status] || s.last_status) + (s.last_error ? ": " + s.last_error : "")) : null,
+      el("div", { class: "row", style: "margin-top:6px" },
+        el("button", { class: "small", onclick: act(s.paused ? "/resume" : "/pause") }, s.paused ? "Resume" : "Pause"),
+        el("button", { class: "small", onclick: act("/run") }, "Run now"),
+        el("button", { class: "small", onclick: () => { if (confirm("Stop repeating this task?")) act("", "DELETE")(); } }, "Delete"))));
+  }
+  document.getElementById("schedules").replaceChildren(box);
+}
+function scheduleDialog() {
+  const task = el("textarea", { id: "stask", placeholder: "What should your agents do? For example: summarize my inbox and list anything urgent." });
+  const when = el("input", { type: "text", id: "swhen", placeholder: "every weekday at 8am" });
+  const hint = el("div", { class: "muted small", style: "margin-top:6px" }, "Try: every day at 7:30am · every monday and thursday at 5pm · every 2 hours · every month on the 1st at 9am");
+  const err = el("div", { class: "err" });
+  let t = null;
+  when.addEventListener("input", () => { clearTimeout(t); t = setTimeout(async () => {
+    if (when.value.trim().length < 3) return hint.textContent = "";
+    try { const p = await api("/v1/observe/schedules/preview", "POST", { when: when.value, tz: TZ }); err.textContent = "";
+      hint.textContent = p.description + " (" + p.tz + "). Next: " + p.next_runs_local.slice(0, 3).join(" · "); }
+    catch (e) { hint.textContent = ""; err.textContent = e.message; } }, 350); });
+  const save = el("button", { class: "primary", onclick: async () => {
+    save.disabled = true; err.textContent = "";
+    try { await api("/v1/observe/schedules", "POST", { task: task.value.trim(), when: when.value.trim(), tz: TZ }); closeDialog(); loadSchedules(); }
+    catch (e) { err.textContent = e.message; save.disabled = false; }
+  } }, "Repeat it");
+  openDialog(el("h3", {}, "Repeat a task"), el("label", { for: "stask" }, "Task"), task,
+    el("label", { for: "swhen" }, "When"), when, hint, err,
+    el("div", { class: "row end", style: "margin-top:16px" }, el("button", { onclick: closeDialog }, "Cancel"), save));
+  task.focus();
+}
+
 /* --------------------------------------------------------------- settings */
 async function settings() {
   const key = await api("/v1/session/api-key");
@@ -333,7 +420,28 @@ async function settings() {
     el("div", { class: "row", style: "margin-top:8px" }, el("button", { class: "small", onclick: async () => {
       try { await api("/v1/session/password", "POST", { password: pw.value }); msg.style.color = "var(--ok)"; msg.textContent = "Password changed."; pw.value = ""; }
       catch (e) { msg.style.color = ""; msg.textContent = e.message; } } }, "Change password")), msg,
+    await notifySettings(),
     el("div", { class: "row end", style: "margin-top:16px" }, el("button", { onclick: closeDialog }, "Close")));
+}
+async function notifySettings() {
+  let p;
+  try { p = await api("/v1/observe/notifications/settings"); } catch (e) { return null; }
+  const on = el("input", { type: "checkbox", id: "non" }); on.checked = p.enabled;
+  const mail = el("input", { type: "text", id: "nmail", inputmode: "email", autocomplete: "email", placeholder: "you@example.com", value: p.email || "" });
+  const qs = el("input", { type: "text", id: "nqs", placeholder: "22:00", value: p.quiet_start || "", style: "width:90px" });
+  const qe = el("input", { type: "text", id: "nqe", placeholder: "07:00", value: p.quiet_end || "", style: "width:90px" });
+  const out = el("div", { class: "muted small" });
+  const save = el("button", { class: "small", onclick: async () => {
+    let tz = p.tz; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || tz; } catch (e) {}
+    try { p = await api("/v1/observe/notifications/settings", "PUT", { ...p, enabled: on.checked, email: mail.value.trim() || null,
+            quiet_start: qs.value.trim() || null, quiet_end: qe.value.trim() || null, tz });
+          out.style.color = "var(--ok)"; out.textContent = p.enabled ? "Saved. You'll hear about anything waiting on you." : "Saved. Notifications are off."; }
+    catch (e) { out.style.color = "var(--bad)"; out.textContent = e.message; } } }, "Save notifications");
+  return el("div", {}, el("label", {}, "When something is waiting on you"),
+    el("div", { class: "row" }, el("label", { for: "non", style: "margin:0;font-weight:500" }, on, " Email me"), mail),
+    el("div", { class: "row", style: "margin-top:8px" }, el("span", { class: "small muted" }, "Quiet from"), qs, el("span", { class: "small muted" }, "to"), qe),
+    el("div", { class: "muted small", style: "margin-top:6px" }, "One message per batch, one reminder if it's still waiting later. Messages are queued on this server until an email sender is set up."),
+    el("div", { class: "row", style: "margin-top:8px" }, save), out);
 }
 
 start();

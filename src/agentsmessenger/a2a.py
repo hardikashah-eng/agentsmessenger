@@ -30,6 +30,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from .a2a_stream import STOP_STATES, Timeline, event_key, frames, kind_value, rpc_result, status_name
+from .capability_cards import skill_to_a2a
 from .bus import Bus, Forbidden, NotFound
 from .client import MessengerError
 from .guards import GuardError
@@ -111,6 +112,7 @@ def thread_to_task(bus: Bus, t: Thread, history: int = 20) -> dict[str, Any]:
 
 
 def agent_card(a: AgentRecord, base_url: str) -> dict[str, Any]:
+    cards = {s.id: s for s in a.skills}
     return {
         "protocolVersion": A2A_PROTOCOL_VERSION,
         "name": a.name,
@@ -124,10 +126,8 @@ def agent_card(a: AgentRecord, base_url: str) -> dict[str, Any]:
         "security": [{"bearer": []}],
         "defaultInputModes": ["text/plain", "application/json"],
         "defaultOutputModes": ["text/plain", "application/json"],
-        "skills": [
-            {"id": c, "name": c, "description": f"{a.name} offers {c}", "tags": c.split(".")}
-            for c in a.capabilities
-        ] or [{"id": "general", "name": "general", "description": "Direct requests", "tags": []}],
+        "skills": [skill_to_a2a(cards.get(c), c, a.name) for c in a.capabilities]
+        or [{"id": "general", "name": "general", "description": "Direct requests", "tags": []}],
     }
 
 

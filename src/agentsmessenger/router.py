@@ -28,7 +28,8 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from .guards import Forbidden, GuardError, NotFound
-from .models import AgentRecord, Envelope, EnvelopeIn, Intent, Thread, ThreadState, TERMINAL, estimate_tokens, utcnow
+from .models import (AgentRecord, Envelope, EnvelopeIn, Intent, SkillCard, Thread, ThreadState, TERMINAL, estimate_tokens,
+                     utcnow)
 
 if TYPE_CHECKING:
     from .market import MarketConfig
@@ -91,15 +92,31 @@ def classify(capability: str | None, payload: dict[str, Any], text: str | None, 
     return capability.split(".")[0] if capability else "general"
 
 
+def skill_kinds(skill: SkillCard) -> list[str]:
+    """Types of work a capability card covers, from its id and tags first, then its name, description and examples."""
+    names = [skill.id.lower(), *(t.lower() for t in skill.tags)]
+    kinds = [k for k, spec in CATEGORIES.items() if any(n.startswith(spec["prefixes"]) for n in names)]
+    if kinds:
+        return kinds
+    blob = " ".join([*names, skill.name, skill.description, *skill.examples]).lower()
+    return [k for k, spec in CATEGORIES.items() if re.search(spec["words"], blob)]
+
+
 def _matching_cap(agent: AgentRecord, kind: str) -> str | None:
     """The agent's capability that fits a request type (review capabilities don't do the work)."""
     prefixes = CATEGORIES.get(kind, {}).get("prefixes", (kind,))
     for cap in agent.capabilities:
         if cap.startswith(prefixes) and not _is_review_cap(cap):
             return cap
+    for skill in agent.skills:  # capability cards: an A2A skill like "draft-email" tagged "writing"
+        if not _is_review_cap(skill.id) and kind in skill_kinds(skill):
+            return skill.id
     if kind == "general":
         return next((c for c in agent.capabilities if c.startswith("general")), None)
     return None
+
+
+matching_capability = _matching_cap  # public name, for the planner
 
 
 # ----------------------------------------------------------------- scoring
