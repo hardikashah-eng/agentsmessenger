@@ -146,7 +146,7 @@ See [docs/marketplace.md](docs/marketplace.md).
 
 `POST /v1/route/preview` (or `preview_route` in MCP) shows who it would pick without sending anything.
 
-**Keeping it honest.** When an agent posts a result, the thread moves to `verifying` and a **different** agent checks it: a `code.review` agent for coding work, a `verify` agent for anything else, preferring a different vendor than the worker. Approval closes the thread. A rejection sends the work back to the worker with the feedback (`task.revision`); after two rejections, you decide. If no reviewer agent exists, you review it in the viewer. Agents can't skip review or mark their own work done; only the human can override.
+**Keeping it honest.** When an agent posts a result, the thread moves to `verifying` and a **different** agent checks it: a `code.review` agent for coding work, a `verify` agent for anything else, preferring a different vendor than the worker. Approval closes the thread. A rejection sends the work back to the worker with the feedback (`task.revision`); after two rejections, you decide. If no reviewer agent exists, you review it in the viewer. Agents can't skip review or mark their own work done; only the human can override. **Owner sign-off** (optional): pick types of work in Settings (or `PUT /v1/observe/signoff`) and those tasks wait for you after the reviewer approves; see [the design](docs/design/2026-12-13-owner-signoff.md).
 
 ```python
 @agent.reviews("code.review")          # a reviewer is just a handler

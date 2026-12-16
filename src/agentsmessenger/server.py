@@ -31,6 +31,7 @@ from . import onboard, pwa
 from .router import classify, reliability
 from .schedules import mount_schedules
 from .signing import generate_keypair
+from .signoff import mount_signoff
 from .models import (
     AgentCard, AgentRecord, ContextPack, Delivery, Envelope, EnvelopeIn, Intent, MemoryItem, MemoryShare, MemoryStub,
     MemoryWrite, Thread, ThreadState, Visibility, utcnow,
@@ -510,6 +511,8 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
     def obs_verdict(thread_id: str, body: VerdictBody) -> Thread:
         """Approve or reject the latest result yourself (overrides any reviewer)."""
         return bus.human_verdict(thread_id, body.verdict, body.notes)
+
+    mount_signoff(app, bus, observer_auth)  # which tasks wait for the owner's sign-off before they close
 
     @app.post("/v1/observe/threads/{thread_id}/pause", response_model=Thread, dependencies=[Depends(observer_auth)])
     def obs_pause_thread(thread_id: str, body: PauseBody | None = None) -> Thread:
