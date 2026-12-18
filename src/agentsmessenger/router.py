@@ -522,12 +522,25 @@ class RouterMixin:  # pylint: disable=too-few-public-methods
         self.apply_verdict(t, sender.id, self.parse_verdict(env), str(env.payload.get("notes") or env.text or ""),
                            env.payload.get("issues"))
 
-    def human_verdict(self, thread_id: str, verdict: str, notes: str = "") -> Thread:
+    @staticmethod
+    def handoff_review_seq(t: Thread) -> int | None:
+        work = {int(seq): meta for seq, meta in t.routing.get("messages", {}).items() if meta.get("kind") == "work"}
+        return max(work) if any(meta.get("handoff") for meta in work.values()) else None
+
+    def human_verdict(self, thread_id: str, verdict: str, notes: str = "", *,
+                      packet_seq: int | None = None, result_seq: int | None = None) -> Thread:
         t = self._thread(thread_id)
         if t.state in TERMINAL:
             raise GuardError("thread_closed", f"thread is {t.state.value}")
         if verdict not in ("approve", "reject"):
             raise GuardError("bad_verdict", "verdict must be approve or reject", 422)
+        current_packet = self.handoff_review_seq(t)
+        if packet_seq is not None or current_packet is not None:
+            current_result = t.verification.get("result_seq")
+            if packet_seq is None or packet_seq != current_packet or result_seq != current_result:
+                raise GuardError("stale_review", "The packet or result changed. Reopen the review before deciding.", 409)
+            if current_result is None or current_result <= packet_seq:
+                raise GuardError("nothing_to_review", "There is no result for the current handoff yet.", 409)
         if verdict == "reject" and not t.verification.get("worker"):
             raise GuardError("nothing_to_review", "there is no result to reject yet", 409)
         if t.verification.get("status") != "pending" or t.verification.get("verifier") != HUMAN:
