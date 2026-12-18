@@ -441,3 +441,9 @@ pytest
 ```
 
 MIT licensed.
+
+The observer endpoint `GET /v1/observe/plans/reliability?limit=100` counts
+step outcomes for exactly matching step instructions separately from whole-plan
+outcomes. It samples recent threads (including non-plan threads) and shows that
+scan bound. A2A stream statuses are provisional; a terminal result is posted
+only once a task lookup confirms its state.
