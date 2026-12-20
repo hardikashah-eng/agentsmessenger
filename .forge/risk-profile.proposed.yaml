@@ -1,0 +1,66 @@
+# Proposed by `forge propose-profile`. Nothing uses this file until a person reviews
+# it: check every rule (start with confidence: low), adjust scores, then save it as
+# .forge/risk-profile.yaml on the default branch. See docs/risk-profile.md.
+version: 1
+default: 0.2
+proposed_from: 29569a04ba23
+window_days: 365
+rules:
+- path: .github/scripts/**
+  score: 0.1
+  reason: 1 files; 0 bug-fix and 2 total commits in the window, 2 in the last 90 days; most-referenced
+    file used by 0 others; 1 of 1 files not named by any test
+  confidence: low
+  status: proposed
+- path: src/agentsmessenger/**
+  score: 0.3
+  reason: 29 files; 10 bug-fix and 144 total commits in the window, 144 in the last 90 days; most-referenced
+    file used by 41 others; 1 of 29 files not named by any test
+  confidence: high
+  status: proposed
+- path: src/agentsmessenger/models.py
+  score: 0.5
+  reason: 1 bug-fix and 11 total commits in the window, 11 in the last 90 days; used by 29 other files
+  confidence: medium
+  status: proposed
+- path: src/agentsmessenger/server.py
+  score: 0.5
+  reason: 1 bug-fix and 14 total commits in the window, 14 in the last 90 days; used by 35 other files
+  confidence: medium
+  status: proposed
+- path: src/agentsmessenger/a2a_stream.py
+  score: 0.1
+  reason: 0 bug-fix and 2 total commits in the window, 2 in the last 90 days; used by 2 other files
+  confidence: low
+  status: proposed
+- path: src/agentsmessenger/capability_cards.py
+  score: 0.1
+  reason: 0 bug-fix and 1 total commits in the window, 1 in the last 90 days; used by 4 other files
+  confidence: low
+  status: proposed
+- path: src/agentsmessenger/costs.py
+  score: 0.1
+  reason: 0 bug-fix and 1 total commits in the window, 1 in the last 90 days; used by 4 other files
+  confidence: low
+  status: proposed
+- path: src/agentsmessenger/notify.py
+  score: 0.1
+  reason: 0 bug-fix and 1 total commits in the window, 1 in the last 90 days; used by 2 other files
+  confidence: low
+  status: proposed
+- path: src/agentsmessenger/pwa.py
+  score: 0.1
+  reason: 0 bug-fix and 1 total commits in the window, 1 in the last 90 days; used by 0 other files
+  confidence: low
+  status: proposed
+- path: src/agentsmessenger/remote_mcp.py
+  score: 0.1
+  reason: 0 bug-fix and 1 total commits in the window, 1 in the last 90 days; used by 1 other files; no
+    test names it
+  confidence: low
+  status: proposed
+- path: src/agentsmessenger/schedules.py
+  score: 0.1
+  reason: 0 bug-fix and 2 total commits in the window, 2 in the last 90 days; used by 2 other files
+  confidence: low
+  status: proposed

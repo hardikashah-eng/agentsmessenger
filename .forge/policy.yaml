@@ -1,0 +1,6 @@
+# Forge gate policy (https://github.com/hardikashah-eng/Forge). Read from the target branch.
+# Shadow mode: Forge scores and posts every PR, records its verdict, and never blocks.
+# Compare verdicts with what happened later using `forge shadow-report` before enforcing.
+version: 1
+gate:
+  mode: shadow
