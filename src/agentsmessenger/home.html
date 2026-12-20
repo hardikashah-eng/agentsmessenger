@@ -176,7 +176,6 @@ function mainScreen() {
 let kickT = null;
 function kick() { if (kickT) return; kickT = setTimeout(() => { kickT = null; if (!document.activeElement || !["TEXTAREA", "INPUT"].includes(document.activeElement.tagName)) refresh(); }, 400); }
 
-const TZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (e) { return null; } })();
 function askCard() {
   const ta = el("textarea", { id: "task", placeholder: "Ask your agents for anything, in plain words. For example: find three good articles comparing agent-to-agent protocols and summarize them by Friday, under $1. Add @name to pick the agent." });
   const pref = el("select", { id: "pref", style: "width:auto" }, el("option", { value: "" }, "Best overall"),
