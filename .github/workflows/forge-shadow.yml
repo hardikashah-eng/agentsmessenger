@@ -1,0 +1,63 @@
+name: Forge (shadow)
+
+# Forge (https://github.com/hardikashah-eng/Forge) scores every pull request and posts its
+# scorecard with a "Disagree with this verdict?" link. .forge/policy.yaml sets
+# gate.mode: shadow, so the "Forge compliance gate" status is always green: nothing is held.
+# Later, `forge shadow-report` compares the recorded verdicts with what actually happened.
+#
+# Shadow mode only measures: this runs on pull_request, so a PR could change this file or
+# the policy and skew its own record. Switch to Forge's trusted workflow_run gate
+# (forge-gate.yml in the Forge repo) before enforcing.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write # the scorecard comment
+  statuses: write # the "Forge compliance gate" status (always green in shadow mode)
+
+concurrency:
+  group: forge-shadow-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  FORGE_REF: d2ba6481b086aa0578de8b9654e669a854158650 # pinned Forge version
+
+jobs:
+  shadow:
+    name: Forge (shadow)
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Forge
+        run: python -m pip install --quiet "forge-pr @ git+https://github.com/hardikashah-eng/Forge@${FORGE_REF}"
+      - name: Score
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          mkdir -p out
+          forge score --base "origin/${BASE_REF}" --head HEAD --policy-ref "origin/${BASE_REF}" \
+            --fail-on never --json --markdown-out out/scorecard.md > out/scorecard.json
+          cat out/scorecard.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Post the scorecard (shadow mode never blocks)
+        env:
+          FORGE_GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          forge post --repository "$REPO" --pr "$PR" --sha "$SHA" \
+            --scorecard out/scorecard.json --markdown out/scorecard.md \
+            --target-url "$RUN_URL" --fail-on block --policy .forge/policy.yaml
