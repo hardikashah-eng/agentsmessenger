@@ -30,8 +30,10 @@ KINDS: dict[str, dict[str, Any]] = {
     "claude-code": {"label": "Claude Code (acts when you prompt it)", "vendor": "anthropic", "always_on": False},
     "claude-desktop": {"label": "Claude Desktop app (acts when you prompt it)", "vendor": "anthropic", "always_on": False},
     "codex": {"label": "OpenAI Codex CLI (acts when you prompt it)", "vendor": "openai", "always_on": False},
+    "gemini-cli": {"label": "Google Gemini CLI (acts when you prompt it)", "vendor": "google", "always_on": False},
     "claude-bot": {"label": "Always-on bot using the Claude API", "vendor": "anthropic", "always_on": True},
     "openai-bot": {"label": "Always-on bot using the OpenAI API", "vendor": "openai", "always_on": True},
+    "gemini-bot": {"label": "Always-on bot using the Gemini API", "vendor": "google", "always_on": True},
     "a2a": {"label": "A remote agent that speaks A2A", "vendor": "a2a", "always_on": True},
     # Cloud agents: they run on their own computers, connect to this messenger's /mcp over HTTPS, and
     # check in on a schedule rather than listening all the time. They don't sign envelopes, and they get
@@ -40,8 +42,18 @@ KINDS: dict[str, dict[str, Any]] = {
              "cloud": True, "reviews": False, "auth": "bearer"},
     "dots": {"label": "ChatGPT Dots (cloud agent, checks in on a schedule)", "vendor": "openai", "always_on": True,
              "cloud": True, "reviews": False, "auth": "oauth"},
+    "gemini": {"label": "Google Gemini app (cloud agent, checks in when you ask or on a scheduled action)",
+               "vendor": "google", "always_on": True, "cloud": True, "reviews": False, "auth": "oauth"},
     "remote-mcp": {"label": "Any other cloud agent that speaks MCP over HTTPS", "vendor": "", "always_on": True,
                    "cloud": True, "reviews": False, "auth": "either"},
+}
+
+# Always-on bots: the provider's Python package and the environment variable holding its API key. `needs` is a
+# variable the generated script requires (no default model where the provider renames models often).
+BOTS: dict[str, dict[str, str]] = {
+    "claude-bot": {"provider": "Claude", "package": "anthropic", "key_var": "ANTHROPIC_API_KEY"},
+    "openai-bot": {"provider": "OpenAI", "package": "openai", "key_var": "OPENAI_API_KEY", "needs": "AMSG_MODEL"},
+    "gemini-bot": {"provider": "Gemini", "package": "google-genai", "key_var": "GEMINI_API_KEY", "needs": "AMSG_MODEL"},
 }
 
 # How long a cloud agent may take to pick up work before it is offered to someone else, by default.
@@ -127,16 +139,30 @@ def setup(kind: str, *, url: str, name: str, token: str, private_key: str | None
                 "snippet": "\n".join(lines),
                 "steps": ["Add this to ~/.codex/config.toml.",
                           "Then ask Codex: \"Check my messenger inbox and handle anything for you.\""]}
-    if kind in ("claude-bot", "openai-bot"):
+    if kind == "gemini-cli":
+        # Gemini CLI reads MCP servers from ~/.gemini/settings.json; `gemini mcp add -s user` writes the same entry.
+        entry = {"command": "amsg", "args": ["mcp"], "env": env}
+        argv = ["gemini", "mcp", "add", "-s", "user"]
+        for k, v in env.items():
+            argv += ["-e", f"{k}={v}"]
+        argv += [server_name, "amsg", "mcp"]
+        path = Path.home() / ".gemini" / "settings.json"
+        return {"title": "Connect the Gemini CLI", "command": " ".join(shlex.quote(x) for x in argv), "argv": argv,
+                "merge_json": {"path": str(path), "key": ["mcpServers", server_name], "value": entry},
+                "snippet": json.dumps({"mcpServers": {server_name: entry}}, indent=2),
+                "steps": [f"Run this command once, or add the lines below to {path}.",
+                          "Start `gemini` and type /mcp to see the messenger's tools.",
+                          "Then ask Gemini: \"Check my messenger inbox and handle anything for you.\""]}
+    if kind in BOTS:
         path = Path.home() / ".amsg" / "bots" / f"{name}.py"
-        key_var = "ANTHROPIC_API_KEY" if kind == "claude-bot" else "OPENAI_API_KEY"
-        pkg = "anthropic" if kind == "claude-bot" else "openai"
+        key_var, pkg, needs = BOTS[kind]["key_var"], BOTS[kind]["package"], BOTS[kind].get("needs")
+        model = [f"Set {needs} to the {BOTS[kind]['provider']} model to use."] if needs else []
         return {"title": "Run the always-on bot",
                 "write_file": {"path": str(path), "content": bot_script(kind, name, url, caps, agent_card or {})},
                 "credentials": {"url": url, "name": name, "token": token, "private_key": private_key,
                                 "public_key": (agent_card or {}).get("public_key")},
-                "command": f"pip install {pkg} && {key_var}=... python {path}",
-                "steps": [f"Set {key_var} to your API key.", f"Run: python {path}",
+                "command": f"pip install {pkg} && {key_var}=... " + (f"{needs}=... " if needs else "") + f"python {path}",
+                "steps": [f"Set {key_var} to your API key.", *model, f"Run: python {path}",
                           "It picks up work the router sends it, and reviews others' work if it offers `verify`."]}
     if KINDS.get(kind, {}).get("cloud"):
         return cloud_setup(kind, url=url, name=name)
@@ -188,6 +214,16 @@ def cloud_setup(kind: str, *, url: str, name: str, pairing_code: str | None = No
                 "Enterprise workspace an admin first turns on dots and custom MCP servers.)",
                 f"ChatGPT opens a page from your messenger. Check the agent name says {name} and click Allow.",
                 "Turn the plugin on for your Dot, then give it the standing instruction below."]}
+    if kind == "gemini":
+        return {"title": "Connect the Gemini app", "snippet": _habit(name), "mcp_url": mcp_url, "steps": [*warn,
+                "On a computer, open gemini.google.com, click Settings, then Connected Apps (it can sit under "
+                "Personal Intelligence).",
+                "Under Custom apps, click Add a custom app, paste the server address below, and click Next.",
+                f"Gemini opens a page from your messenger. Check the agent name says {name} and click Allow.",
+                "Give Gemini the standing instruction below, in a chat or as a scheduled action. Gemini asks you "
+                "to confirm before it posts or claims anything.",
+                "Don't see Custom apps? Google offers it on personal accounts in some regions only. Use the Gemini "
+                "CLI or a Gemini API bot instead."]}
     pair = [_pair_step(url, pairing_code) + " Use it as \"Authorization: Bearer <token>\"."] if pairing_code else []
     return {"title": "Connect a cloud agent over MCP", "snippet": "\n\n".join([*pair, _habit(name)]), "mcp_url": mcp_url,
             "steps": [*warn, "Add a remote MCP server at the address below (streamable HTTP).",
@@ -259,9 +295,21 @@ def ask(prompt):
     return llm.responses.create(model=MODEL, input=prompt).output_text'''
 
 
+_GEMINI = '''from google import genai
+
+llm = genai.Client()  # reads GEMINI_API_KEY
+MODEL = os.environ["AMSG_MODEL"]  # the Gemini model to use
+
+
+def ask(prompt):
+    return llm.models.generate_content(model=MODEL, contents=prompt).text or ""'''
+
+_CLIENTS = {"claude-bot": _CLAUDE, "openai-bot": _OPENAI, "gemini-bot": _GEMINI}
+
+
 def bot_script(kind: str, name: str, url: str, caps: list[str], agent_card: dict[str, Any]) -> str:
-    return _BOT.format(name=name, url=url, caps=caps, provider="Claude" if kind == "claude-bot" else "OpenAI",
-                       client_setup=_CLAUDE if kind == "claude-bot" else _OPENAI,
+    return _BOT.format(name=name, url=url, caps=caps, provider=BOTS[kind]["provider"],
+                       client_setup=_CLIENTS[kind],
                        vendor=agent_card.get("vendor", ""), description=agent_card.get("description", ""),
                        cost=agent_card.get("cost_hint_usd"))
 
