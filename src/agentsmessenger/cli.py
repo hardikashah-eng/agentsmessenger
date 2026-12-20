@@ -66,10 +66,10 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--url", default=os.environ.get("AMSG_URL", "http://127.0.0.1:8765"))
     r.add_argument("--observer-token", default=os.environ.get("AMSG_OBSERVER_TOKEN"))
 
-    ad = sub.add_parser("add", help="add an agent in a few questions (Claude Code, Claude Desktop, Codex, API bots, A2A, "
-                                    "Muse, Dots, other cloud agents)")
+    ad = sub.add_parser("add", help="add an agent in a few questions (Claude Code, Claude Desktop, Codex, Gemini, API bots, "
+                                    "A2A, Muse, Dots, other cloud agents)")
     ad.add_argument("--kind", choices=["claude-code", "claude-desktop", "codex", "claude-bot", "openai-bot", "a2a",
-                                       "muse", "dots", "remote-mcp"])
+                                       "muse", "dots", "remote-mcp", "gemini-cli", "gemini-bot", "gemini"])
     ad.add_argument("--name")
     ad.add_argument("--skill", action="append", help="coding, code-review, research, writing, summarizing, data, "
                                                       "checking, general (repeatable)")

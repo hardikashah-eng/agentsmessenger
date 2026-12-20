@@ -1,4 +1,4 @@
-"""OAuth 2.1 for remote MCP clients (ChatGPT Dots, Claude custom connectors, ...).
+"""OAuth 2.1 for remote MCP clients (ChatGPT Dots, the Gemini app, Claude custom connectors, ...).
 
 The messenger is its own authorization server. A connecting app:
 
@@ -84,6 +84,8 @@ def _guess_kind(client_name: str) -> str:
         return "dots"
     if "muse" in n or "meta" in n:
         return "muse"
+    if "gemini" in n or "google" in n:
+        return "gemini"
     return "remote-mcp"
 
 

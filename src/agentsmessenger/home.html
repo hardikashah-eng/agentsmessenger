@@ -254,7 +254,8 @@ function renderDone() {
   document.getElementById("done").replaceChildren(box);
 }
 const KIND_LABEL = { dots: "ChatGPT", muse: "Meta Muse", "claude-code": "Claude Code", "claude-desktop": "Claude Desktop",
-  codex: "Codex", "claude-bot": "Claude bot", "openai-bot": "OpenAI bot", a2a: "A2A agent", "remote-mcp": "Cloud agent" };
+  codex: "Codex", "claude-bot": "Claude bot", "openai-bot": "OpenAI bot", a2a: "A2A agent", "remote-mcp": "Cloud agent",
+  gemini: "Gemini", "gemini-cli": "Gemini CLI", "gemini-bot": "Gemini bot" };
 function renderAgents() {
   const a = data.agents;
   const box = el("section", { class: "card" }, el("div", { class: "row", style: "margin-bottom:12px" },
@@ -295,9 +296,11 @@ async function newLink(g) {
 const TILES = [
   { kind: "dots", title: "ChatGPT", sub: "Your Dot, through a ChatGPT plugin", skills: ["research", "writing"] },
   { kind: "muse", title: "Meta Muse", sub: "Paste one prompt into Muse", skills: ["research", "writing"] },
+  { kind: "gemini", title: "Gemini", sub: "The Gemini app, as a custom app", skills: ["research", "writing"] },
   { kind: "claude-code", title: "Claude Code", sub: "On your computer", skills: ["coding"] },
   { kind: "claude-desktop", title: "Claude Desktop", sub: "On your computer", skills: ["general"] },
   { kind: "codex", title: "Codex", sub: "On your computer", skills: ["coding"] },
+  { kind: "gemini-cli", title: "Gemini CLI", sub: "On your computer", skills: ["coding"] },
   { kind: "remote-mcp", title: "Something else", sub: "Any agent that can use an MCP server", skills: ["general"] },
 ];
 function connectDialog() {
@@ -339,7 +342,7 @@ function showSetup(name, kind, res) {
     if (s.mcp_url) parts.push(el("div", { class: "small muted" }, "Server address:"), copyBox(s.mcp_url));
     if (s.command) parts.push(el("div", { class: "small muted" }, "Run this on your computer:"), copyBox(s.command));
     if (s.file) parts.push(el("div", { class: "small muted" }, "Add this to " + s.file.path + ":"), copyBox(s.file.content));
-    if (s.snippet) parts.push(el("div", { class: "small muted" }, kind === "dots" ? "Then tell your Dot:" : "Instruction for the agent:"), copyBox(s.snippet));
+    if (s.snippet) parts.push(el("div", { class: "small muted" }, ({ dots: "Then tell your Dot:", gemini: "Then tell Gemini:", "gemini-cli": "Or add this to ~/.gemini/settings.json:" })[kind] || "Instruction for the agent:"), copyBox(s.snippet));
   }
   const status = el("div", { class: "status" }, el("span", { class: "spin" }), "Waiting for " + name + " to connect…");
   parts.push(status, el("div", { class: "row end", style: "margin-top:14px" }, el("button", { onclick: closeDialog }, "Done")));

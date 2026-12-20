@@ -15,7 +15,8 @@ from .signing import generate_keypair
 
 DEFAULT_SKILLS = {"claude-code": ["coding"], "codex": ["coding"], "claude-desktop": ["writing", "research"],
                   "claude-bot": ["general"], "openai-bot": ["general"], "muse": ["research", "writing"],
-                  "dots": ["research", "writing"], "remote-mcp": ["general"]}
+                  "dots": ["research", "writing"], "remote-mcp": ["general"],
+                  "gemini-cli": ["coding"], "gemini-bot": ["general"], "gemini": ["research", "writing"]}
 
 
 def _choose(prompt: str, options: dict[str, dict[str, Any]], ask: Callable[[str], str]) -> str:
@@ -121,6 +122,12 @@ def _finish(plan: dict[str, Any], kind: str, a: argparse.Namespace, interactive:
         else:
             print("\n" + plan["command"])
         return
+    if kind == "gemini-cli" and shutil.which("gemini") and (a.yes or (interactive and _yes("Run it now?", True, ask))):
+        if subprocess.run(plan["argv"], check=False).returncode == 0:
+            print("✓ The Gemini CLI is connected.")
+            return
+        print("That didn't work; writing the settings file instead.")
+        a.yes = True  # the answer to "Run it now?" covers the fallback
     files = [v["path"] for k, v in plan.items() if k in ("merge_json", "append_file", "write_file")]
     if a.yes or (interactive and _yes(f"Make these changes for you ({', '.join(files)})?", True, ask)):
         for line in apply(plan):

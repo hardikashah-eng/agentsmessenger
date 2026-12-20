@@ -14,6 +14,8 @@ from .models import AgentRecord, Envelope, Intent, Thread, ThreadState, utcnow
 from .planner import progress as plan_progress
 
 HUMAN = "human"
+# Cloud apps that sign in with OAuth: what the owner calls the app, and what they added there.
+OAUTH_APPS = {"dots": ("ChatGPT", "plugin"), "gemini": ("Gemini", "custom app")}
 LIVE = (ThreadState.open, ThreadState.claimed, ThreadState.working, ThreadState.verifying, ThreadState.paused)
 
 
@@ -134,9 +136,10 @@ class Home:
             items.append({"level": "problem", "text": "Paused, so it can't take or send anything.",
                           "fix": "Click Resume when you want it back."})
         if a.last_seen is None:
-            if a.kind == "dots" and not oauth["ever"]:
-                items.append({"level": "problem", "text": "ChatGPT hasn't signed in yet.",
-                              "fix": "Add the plugin in ChatGPT (Connect → ChatGPT) and click Allow on the sign-in page."})
+            if a.kind in OAUTH_APPS and not oauth["ever"]:
+                app, thing = OAUTH_APPS[a.kind]
+                items.append({"level": "problem", "text": f"{app} hasn't signed in yet.",
+                              "fix": f"Add the {thing} in {app} (Connect → {app}) and click Allow on the sign-in page."})
             elif pairing and pairing <= now:
                 items.append({"level": "problem", "text": "The connect link expired before it was used.",
                               "fix": "Click 'New connect link' and give the new prompt to the agent."})
@@ -150,9 +153,10 @@ class Home:
             items.append({"level": "warn", "text": f"Hasn't checked in for {ago(a.last_seen, now).replace(' ago', '')}.",
                           "fix": ("Ask it to check in with Agents Messenger, and make sure its recurring task is still on."
                                   if cloud else "Make sure it's running.")})
-        if a.kind == "dots" and oauth["ever"] and not oauth["refresh_valid"]:
-            items.append({"level": "problem", "text": "ChatGPT's sign-in has expired.",
-                          "fix": "In ChatGPT, remove the Agents Messenger plugin and add it again."})
+        if a.kind in OAUTH_APPS and oauth["ever"] and not oauth["refresh_valid"]:
+            app, thing = OAUTH_APPS[a.kind]
+            items.append({"level": "problem", "text": f"{app}'s sign-in has expired.",
+                          "fix": f"In {app}, remove the Agents Messenger {thing} and add it again."})
         st = self.store.stats(a.id)
         if st.get("timeouts", 0) >= 2:
             items.append({"level": "warn", "text": f"Missed {int(st['timeouts'])} tasks by not picking them up in time.",
@@ -182,7 +186,7 @@ class Home:
             out.append({"level": "problem", "text": "Your data will be lost the next time the service restarts.",
                         "fix": "In your hosting dashboard, add a volume (persistent disk) mounted at /data, then redeploy."})
         if not (os.environ.get("AMSG_PUBLIC_URL") or public_url_guess()):
-            out.append({"level": "warn", "text": "Cloud agents (ChatGPT, Muse) may not be able to reach this messenger.",
+            out.append({"level": "warn", "text": "Cloud agents (ChatGPT, Gemini, Muse) may not be able to reach this messenger.",
                         "fix": "Run it on a host with an HTTPS address (see Deploy in the README) or set AMSG_PUBLIC_URL."})
         return out
 
