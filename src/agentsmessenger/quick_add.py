@@ -161,13 +161,13 @@ def _app_for_host(host: str) -> dict[str, Any] | None:
 def _app_in_text(text: str) -> tuple[dict[str, Any], str] | None:
     """The app named in the text (longest name wins) and what's left once its name is taken out."""
     low = " " + re.sub(r"[\s,:/@]+", " ", text.lower()) + " "
-    best: tuple[int, dict[str, Any], str] | None = None
+    longest, hit = 0, None
     for app in APPS:
         for word in app["words"]:
             at = low.find(f" {word} ")
-            if at >= 0 and (best is None or len(word) > best[0]):
-                best = (len(word), app, (low[:at] + " " + low[at + len(word) + 1:]).strip())
-    return (best[1], best[2]) if best else None
+            if at >= 0 and len(word) > longest:
+                longest, hit = len(word), (app, (low[:at] + " " + low[at + len(word) + 1:]).strip())
+    return hit
 
 
 def _from_app(app: dict[str, Any], who: str, taken: set[str], how: str) -> dict[str, Any]:
