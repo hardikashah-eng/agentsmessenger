@@ -301,9 +301,42 @@ const TILES = [
   { kind: "remote-mcp", title: "Something else", sub: "Any agent that can use an MCP server", skills: ["general"] },
 ];
 function connectDialog() {
-  openDialog(el("h3", {}, "Connect an agent"), el("div", { class: "muted" }, "Which agent do you want to add?"),
+  openDialog(el("h3", {}, "Connect an agent"), quickAddBox(), el("div", { class: "muted" }, "Or pick one:"),
     el("div", { class: "tiles" }, ...TILES.map(t => el("button", { class: "tile", onclick: () => connectForm(t) }, el("b", {}, t.title), el("span", {}, t.sub)))),
     el("div", { class: "row end", style: "margin-top:16px" }, el("button", { onclick: closeDialog }, "Close")));
+}
+/* Quick add: paste a link, or type an app and a name. The server works out the agent; one more click adds it. */
+function quickAddBox() {
+  const q = el("input", { type: "text", id: "qa", autocomplete: "off", "aria-label": "Link or name of the agent to add",
+    placeholder: "Paste a link, or type gemini, or sam on chatgpt", style: "flex:1 1 220px;width:auto;min-width:0" });
+  const out = el("div", { class: "small", style: "margin:8px 0 14px", "aria-live": "polite" });
+  const find = el("button", { class: "primary" }, "Find");
+  const run = async () => {
+    if (!q.value.trim()) return;
+    find.disabled = true; out.replaceChildren(el("span", { class: "muted" }, "Looking…"));
+    try {
+      const f = (await api("/v1/observe/quick-add", "POST", { text: q.value })).found;
+      if (!f.ok) out.replaceChildren(el("span", { class: "err" }, f.message));
+      else out.replaceChildren(quickFound(q.value, f, out));
+    } catch (e) { out.replaceChildren(el("span", { class: "err" }, e.message)); }
+    find.disabled = false;
+  };
+  find.onclick = run;
+  q.addEventListener("keydown", e => { if (e.key === "Enter") run(); });
+  return el("div", {}, el("div", { class: "row" }, q, find), out);
+}
+function quickFound(text, f, out) {
+  const add = el("button", { class: "primary small", onclick: async () => {
+    add.disabled = true;
+    try {
+      const res = await api("/v1/observe/quick-add", "POST", { text, add: true });
+      showSetup(res.agent ? res.agent.name : res.found.name, res.found.kind, res); refresh();
+    } catch (e) { out.append(el("div", { class: "err" }, e.message)); add.disabled = false; }
+  } }, "Add " + f.name);
+  return el("div", {},
+    el("div", {}, el("b", {}, "Found: " + f.summary), " · good at " + f.skills.map(k => (opts.skills[k] || k).toLowerCase()).join(", ")),
+    f.offers && f.offers.length ? el("div", { class: "muted" }, "It offers: " + f.offers.join(", ")) : null,
+    el("div", { class: "muted", style: "margin:4px 0 8px" }, f.note), add);
 }
 function connectForm(t) {
   const taken = new Set((data.agents || []).map(a => a.name));

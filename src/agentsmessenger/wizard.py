@@ -51,6 +51,8 @@ def _yes(prompt: str, default: bool, ask: Callable[[str], str]) -> bool:
 def run_add(a: argparse.Namespace, ask: Callable[[str], str] = input) -> int:  # pylint: disable=too-many-branches,too-many-statements
     interactive = sys.stdin.isatty() and not a.yes
     print("Add an agent to Agents Messenger\n")
+    if getattr(a, "what", None) and not _quick(a):
+        return 1
     kind = a.kind or _choose("What kind of agent is it?", KINDS, ask)
 
     if kind == "a2a":
@@ -106,6 +108,27 @@ def run_add(a: argparse.Namespace, ask: Callable[[str], str] = input) -> int:  #
         return 0
     _finish(plan, kind, a, interactive, ask)
     return 0
+
+
+def _quick(a: argparse.Namespace) -> bool:
+    """`amsg add <link or name>`: fill in the kind, name and skills from what was typed. Flags still win."""
+    from . import quick_add  # pylint: disable=import-outside-toplevel  # only this path needs it
+
+    try:
+        taken = {x["name"] for x in Client(a.url, a.observer_token).find()} if a.observer_token else set()
+    except (MessengerError, OSError):
+        taken = set()  # the registration step reports connection problems
+    found = quick_add.resolve(a.what, taken=taken, fetch=lambda u: quick_add.fetch_card(u, allow_private=True))
+    if not found["ok"]:
+        print(found["message"], file=sys.stderr)
+        print("For example: " + ", ".join(f"amsg add {t!r}" for t in found["try"]), file=sys.stderr)
+        return False
+    print(f"Found: {found['summary']}. {found['note']}\n")
+    a.kind = a.kind or found["kind"]
+    a.name = a.name or found["name"]
+    a.skill = a.skill or found["skills"]
+    a.remote = a.remote or found.get("remote_url")
+    return True
 
 
 def _finish(plan: dict[str, Any], kind: str, a: argparse.Namespace, interactive: bool, ask: Callable[[str], str]) -> None:
