@@ -83,6 +83,8 @@ def main(argv: list[str] | None = None) -> int:
     ad.add_argument("--public-url", default=os.environ.get("AMSG_PUBLIC_URL"),
                     help="for cloud agents: the messenger's public HTTPS address (default: --url)")
     ad.add_argument("--observer-token", default=os.environ.get("AMSG_OBSERVER_TOKEN"))
+    ad.add_argument("what", nargs="?", help="quick add: a link, an app name, or a name and an app, e.g. "
+                                            "gemini, \"sam on chatgpt\", https://agents.example.com/research")
 
     m = sub.add_parser("mcp", help="run the MCP adapter (stdio) for one agent")
     m.add_argument("--url", default=os.environ.get("AMSG_URL", "http://127.0.0.1:8765"))
