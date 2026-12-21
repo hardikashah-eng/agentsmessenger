@@ -9,7 +9,7 @@ import sqlite3
 import threading
 import uuid
 from datetime import datetime
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator
 
 from .models import AgentCard, AgentRecord, Envelope, EnvelopeIn, MemoryItem, Thread, ThreadState, utcnow
 
@@ -515,6 +515,36 @@ class Store:
             "SELECT seq, data FROM messages WHERE thread_id=? ORDER BY seq DESC LIMIT ?", (thread_id, n)
         ).fetchall()
         return [self._env(r) for r in reversed(rows)]
+
+    def iter_thread(self, thread_id: str, page: int = 500) -> Iterator[Envelope]:
+        """Every message in a thread, oldest first, read `page` rows at a time.
+
+        For readers that need the whole thread (totals, every result): a single
+        `thread_messages` call stops at its limit and silently drops the rest."""
+        after = 0
+        while True:
+            batch = self.thread_messages(thread_id, after, page)
+            yield from batch
+            if len(batch) < page:
+                return
+            after = batch[-1].seq
+
+    def iter_thread_newest_first(self, thread_id: str, page: int = 500) -> Iterator[Envelope]:
+        """A thread's messages, newest first, read `page` rows at a time.
+
+        For "the latest message of some kind": stop at the first match instead of
+        reading the thread from its start, which misses anything past the limit."""
+        before: int | None = None
+        while True:
+            rows = self._db.execute(
+                "SELECT seq, data FROM messages WHERE thread_id=? AND (? IS NULL OR seq<?) ORDER BY seq DESC LIMIT ?",
+                (thread_id, before, before, page),
+            ).fetchall()
+            for r in rows:
+                yield self._env(r)
+            if len(rows) < page:
+                return
+            before = rows[-1][0]
 
     def inbox(self, agent_id: str, after: int, limit: int = 100) -> list[Envelope]:
         """Messages for this agent: addressed to it, to one of its capabilities

@@ -58,8 +58,7 @@ class Home:
         return a.name if a else agent_id
 
     def _last(self, t: Thread, *intents: Intent) -> Envelope | None:
-        msgs = self.store.thread_messages(t.id, 0, 500)
-        for env in reversed(msgs):
+        for env in self.store.iter_thread_newest_first(t.id):
             if env.intent in intents:
                 return env
         return None
