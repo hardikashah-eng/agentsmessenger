@@ -123,7 +123,10 @@ class Task:
         return self._delivery_memory
 
     def ask_human(self, question: str, timeout: float = 3600, **payload: Any) -> str:
-        """Ask the observer and block until they answer. Returns their text."""
+        """Ask the observer and block until they answer. Returns their text.
+
+        Pass options=["Ship it", "Wait"] to offer choices: they become buttons on the Slack card, when
+        Slack is set up, and the answer is the chosen label."""
         asked = self.client.reply(self.envelope, "ask_human", payload, text=question)
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -135,6 +138,7 @@ class Task:
         raise TimeoutError("no answer from the human observer")
 
     def confirm(self, question: str, timeout: float = 3600, **payload: Any) -> bool:
+        payload.setdefault("options", ["Yes", "No"])
         answer = self.ask_human(question + " (yes/no)", timeout, **payload).strip().lower()
         return answer.startswith(("y", "approve", "ok", "go"))
 

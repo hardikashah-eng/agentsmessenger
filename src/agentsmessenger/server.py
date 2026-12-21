@@ -37,6 +37,7 @@ from .workload import mount_workload
 from .schedules import mount_schedules
 from .signing import generate_keypair
 from .signoff import mount_signoff
+from .slack import mount_slack
 from .models import (
     AgentCard, AgentRecord, ContextPack, Delivery, Envelope, EnvelopeIn, Intent, MemoryItem, MemoryShare, MemoryStub,
     MemoryWrite, Thread, ThreadState, Visibility, utcnow,
@@ -136,6 +137,8 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
             while True:
                 await asyncio.sleep(tick_seconds)
                 app.state.notifier.safe_tick()  # tell the owner, away from the browser, what's waiting on them
+                if app.state.slack.enabled:  # decision cards in Slack; network calls stay off the event loop
+                    await asyncio.to_thread(app.state.slack.safe_tick)
                 try:
                     bus.tick()
                     app.state.scheduler.safe_tick()  # recurring tasks that came due
@@ -560,6 +563,7 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
     app.state.planner = mount_planner(app, bus, observer_auth)
     mount_oauth(app, bus, is_observer, owner)
     app.state.notifier = mount_notifications(app, bus, observer_auth)
+    app.state.slack = mount_slack(app, bus, observer_auth)  # answer and approve from Slack (off unless configured)
     # Paste a link or type "sam on gemini": works out the agent, then adds it through onboard_agent above.
     mount_quick_add(app, bus, observer_auth, lambda request, **kw: onboard_agent(OnboardBody(**kw), request))
     app.state.mcp_run = mount_remote_mcp(app, bus)
