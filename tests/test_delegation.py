@@ -112,7 +112,7 @@ def test_the_agents_own_limits_still_apply(env):
 # ------------------------------------------------------------ ending it
 
 def test_it_expires(env):
-    bus, dl, _, coder, t1, _ = env
+    _, dl, _, coder, t1, _ = env
     t0 = utcnow()
     body = OwnerDelegationIn(agent="coder", thread_id=t1, on_behalf_of="alice", ttl_minutes=5)
     token = dl.issue(coder, body, "human", now=t0).token
