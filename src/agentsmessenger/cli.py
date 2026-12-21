@@ -57,6 +57,21 @@ def main(argv: list[str] | None = None) -> int:
     source.add_argument("--input", help="offline JSON cohort with offers and measured outcomes")
     rr.add_argument("--limit", type=int, default=100, help="maximum recorded routes from SQLite (1–1000)")
 
+    te = sub.add_parser("thread-evals", help="score recorded threads on outcome, cost and turns; compare before and after a change")
+    source = te.add_mutually_exclusive_group(required=True)
+    source.add_argument("--db", help="SQLite database; opened read-only and copied, so a running server is not touched")
+    source.add_argument("--input", help="JSON array of thread snapshots (from --dump)")
+    te.add_argument("--limit", type=int, default=200, help="most recently updated threads to read from --db (1-2000)")
+    te.add_argument("--dump", action="store_true", help="print the thread snapshots instead of scores, to keep as a baseline")
+    against = te.add_mutually_exclusive_group()
+    against.add_argument("--baseline", help="JSON snapshots to compare against (the threads before the change)")
+    against.add_argument("--split-at", help="compare threads started before this ISO time with those started at or after it")
+    te.add_argument("--min-threads", type=int, help="finished threads needed on each side (default 20)")
+    te.add_argument("--max-success-drop", type=float, help="largest allowed drop in success rate (default 0.05 = 5 points)")
+    te.add_argument("--max-cost-rise", type=float, help="largest allowed rise in mean cost (default 0.2 = 20%%)")
+    te.add_argument("--max-turns-rise", type=float, help="largest allowed rise in mean agent turns (default 0.2 = 20%%)")
+    te.add_argument("--fail-on-regression", action="store_true", help="exit 1 when the comparison's verdict is worse")
+
     r = sub.add_parser("register", help="register an agent and print its token")
     r.add_argument("name")
     r.add_argument("--cap", action="append", default=[], help="capability, repeatable")
@@ -141,6 +156,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"route replay: {ex}", file=sys.stderr)
             return 2
         return 0
+
+    if a.cmd == "thread-evals":
+        from .thread_evals import run_cli
+
+        return run_cli(a)
 
     if a.cmd == "register":
         from .client import Client, MessengerError

@@ -22,6 +22,7 @@ from .handoff import mount_handoffs
 from .caps import mount_caps
 from .costs import mount_costs
 from .home import Home
+from .thread_evals import mount_thread_evals
 from .notify import mount_notifications
 from .oauth import mount_oauth, public_url
 from .owner import Owner, mount_owner
@@ -556,6 +557,7 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
         return _page("viewer.html")
 
     mount_costs(app, bus, observer_auth)
+    mount_thread_evals(app, bus, observer_auth)  # outcome, cost and turns of recorded threads, before and after a change
     mount_caps(app, bus, observer_auth, agent_auth)  # hard daily and overall cost caps, per agent and for all agents
     mount_a2a(app, bus)
     app.state.scheduler = mount_schedules(app, bus, observer_auth)
