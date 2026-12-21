@@ -51,6 +51,20 @@ def test_deadlines_in_the_owners_time_zone():
         assert at(text)["deadline"] is None, text
 
 
+def test_tonight_with_a_bare_hour_means_the_evening():
+    # NOW is 7:00 AM in Los Angeles; "tonight at 9" is 9 PM there, not 9 AM.
+    assert at("fix it by tonight at 9")["deadline"] == "2026-12-15T05:00:00+00:00"
+    assert at("fix it by tonight 10:30")["deadline"] == "2026-12-15T06:30:00+00:00"
+    assert at("by tonight at 12")["deadline"] == "2026-12-15T08:00:00+00:00"   # the midnight that ends today
+    assert at("by tonight at 21:00")["deadline"] == "2026-12-15T05:00:00+00:00"
+    assert at("by tonight at 9pm")["deadline"] == "2026-12-15T05:00:00+00:00"
+    assert at("by tonight")["deadline"] == "2026-12-15T05:00:00+00:00"
+    assert [u["means"] for u in at("by tonight at 9")["understood"]] == ["Due today 9:00 PM"]
+    # Said in the afternoon (1:00 PM in LA), it used to be dropped as a morning hour already past.
+    afternoon = understand("by tonight at 9", [], now=NOW + timedelta(hours=6), tz=LA)
+    assert afternoon["deadline"] == "2026-12-15T05:00:00+00:00"
+
+
 def test_budget_and_preference():
     got = at("summarize this, under $2.50, as cheap as possible")
     assert got["budget_usd"] == 2.5 and got["prefer"] == "cheapest"
