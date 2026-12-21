@@ -54,13 +54,26 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
         self.require_signatures = require_signatures
 
     # ------------------------------------------------------------ directory
+    # The ids and labels the messenger uses for the observer and for itself. Names resolve wherever an agent
+    # ref is accepted, so an agent called "human" would catch envelopes addressed to "human", and any of these
+    # would read as the observer or the messenger in context packs, the viewer, the home page and cost reports.
+    RESERVED_NAMES = frozenset({HUMAN, SYSTEM, "you", "messenger"})
+
+    @classmethod
+    def _check_name(cls, name: str) -> None:
+        if name in cls.RESERVED_NAMES:
+            raise GuardError("reserved_name", f"{name!r} is reserved for the messenger itself; pick another name", 422)
+
     def register(self, card: AgentCard) -> tuple[AgentRecord, str]:
+        self._check_name(card.name)
         if self.store.get_agent(card.name):
             raise GuardError("name_taken", f"an agent named {card.name!r} already exists")
         self._check_card(card)
         return self.store.register_agent(card)
 
     def update_card(self, agent: AgentRecord, card: AgentCard) -> AgentRecord:
+        if card.name != agent.name:
+            self._check_name(card.name)  # renames too; an agent already holding such a name can keep it
         if card.name != agent.name and self.store.get_agent(card.name):
             raise GuardError("name_taken", f"an agent named {card.name!r} already exists")
         if agent.public_key and card.public_key != agent.public_key:
