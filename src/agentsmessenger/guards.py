@@ -47,7 +47,9 @@ class Guards:
         self.config = config or GuardConfig()
         self._rate: dict[str, deque[float]] = defaultdict(deque)
 
-    # Called before an envelope is stored.
+    # Called before an envelope is stored. Only checks: nothing is counted here, so a refused
+    # send (closed or paused thread, cost cap, ...) doesn't use up the sender's per-minute quota.
+    # The bus calls record_send once the envelope is accepted.
     def check_send(self, sender_id: str, sender_paused: bool, env: EnvelopeIn, thread: Thread | None) -> None:
         if sender_paused:
             raise GuardError("agent_paused", "this agent has been paused by its human observer", 423)
@@ -76,7 +78,11 @@ class Guards:
             q.popleft()
         if len(q) >= self.config.max_messages_per_agent_per_minute:
             raise GuardError("rate_limited", "too many messages this minute", 429)
-        q.append(now)
+
+    def record_send(self, sender_id: str) -> None:
+        """Count an accepted send against the sender's per-minute quota. Call it only after
+        check_send passed and the envelope was stored, under the same lock as the check."""
+        self._rate[sender_id].append(time.monotonic())
 
     # Called after storing; returns a pause reason if the thread looks stuck.
     def detect_loop(self, recent: list[Envelope]) -> str | None:
