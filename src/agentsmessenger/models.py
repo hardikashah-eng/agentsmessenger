@@ -95,10 +95,11 @@ class AgentCard(BaseModel):
     protocols: list[str] = Field(default_factory=lambda: ["http"], description="mcp | a2a | http")
     vendor: str = Field("", description="e.g. anthropic, openai, local, langgraph")
     owner: str = Field("", description="the human this agent acts on behalf of")
-    cost_hint_usd: float | None = Field(None, ge=0, description="typical cost per request")
+    cost_hint_usd: float | None = Field(None, ge=0, allow_inf_nan=False, description="typical cost per request")
     public_key: str | None = Field(None, description="Ed25519 public key (base64url, raw 32 bytes); if set, every send must be signed")
     a2a_url: str | None = Field(None, description="for proxy agents: the remote A2A endpoint they forward to")
-    eta_hint_s: float | None = Field(None, ge=0, description="typical wall-clock seconds per request (instant awards)")
+    eta_hint_s: float | None = Field(None, ge=0, allow_inf_nan=False,
+                                     description="typical wall-clock seconds per request (instant awards)")
     tokens_hint: int | None = Field(None, ge=0, description="typical tokens per request (instant awards)")
     kind: str | None = Field(None, max_length=40, description="how it was added (muse, dots, claude-code, ...); "
                                                                   "used for setup help and connection checks")
