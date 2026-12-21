@@ -187,7 +187,7 @@ def build_server(client: Client) -> Any:
     @server.tool()
     async def blackboard(thread_id: str, patch: dict[str, Any]) -> str:
         """Write shared key/value state on a thread (null deletes a key)."""
-        return await call(client.blackboard, thread_id, **patch)
+        return await call(client.blackboard, thread_id, dict(patch))
 
     return server
 
