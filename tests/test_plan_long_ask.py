@@ -2,10 +2,11 @@
 # pylint: disable=redefined-outer-name  # pytest fixtures are injected by parameter name
 
 import pytest
+from pydantic import ValidationError
 
 from agentsmessenger import Bus, Store
-from agentsmessenger.models import AgentCard, EnvelopeIn, Intent, ThreadState
-from agentsmessenger.planner import PlanIn, Planner
+from agentsmessenger.models import Address, AgentCard, EnvelopeIn, Intent, ThreadState
+from agentsmessenger.planner import TEXT_MAX as PLANNER_TEXT_MAX, PlanIn, Planner
 from agentsmessenger.router import RouterConfig
 
 TEXT_MAX = 20_000  # EnvelopeIn.text's max_length
@@ -99,3 +100,10 @@ def test_one_plan_that_cannot_advance_does_not_hold_up_the_others(setup, monkeyp
     assert planner.tick() == [other["thread_id"]]
     assert planner.view(other["thread_id"])["steps"][1]["state"] == "sent"
     assert planner.view(stuck["thread_id"])["steps"][1]["state"] == "waiting"
+
+
+def test_text_max_matches_the_envelope_limit():
+    to = Address(capability="code.task")
+    assert EnvelopeIn(intent=Intent.request, to=to, text="x" * PLANNER_TEXT_MAX).text
+    with pytest.raises(ValidationError):
+        EnvelopeIn(intent=Intent.request, to=to, text="x" * (PLANNER_TEXT_MAX + 1))
