@@ -23,6 +23,7 @@ from .models import (
 from .router import HUMAN, SYSTEM, RouterConfig, RouterMixin
 from .signing import ServerSigner, valid_public_key, verify
 from .store import Store
+from .key_rotation import check_not_revoked
 
 __all__ = ["Bus", "Forbidden", "NotFound", "HUMAN", "SYSTEM", "RouterConfig", "MarketConfig"]
 
@@ -80,6 +81,7 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin, CapWar
     def _check_card(self, card: AgentCard) -> None:
         if card.public_key and not valid_public_key(card.public_key):
             raise GuardError("bad_key", "public_key must be a base64url raw Ed25519 key", 422)
+        check_not_revoked(self.store, card.public_key, 422)  # a revoked key can't come back, on any agent
         if self.require_signatures and not card.public_key:
             raise GuardError("key_required", "this messenger requires every agent to register a public_key", 422)
         self.check_eta_hint(card)
@@ -110,6 +112,7 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin, CapWar
         verified = False
         if sender is not None:
             if sender.public_key:
+                check_not_revoked(self.store, sender.public_key)  # revoked by the owner: refused before any signature check
                 if transport != "native":
                     raise Forbidden("agents with a signing key must send through the native API")
                 if not env.signature:
