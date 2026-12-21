@@ -14,6 +14,7 @@ from typing import Any, Callable
 from fastapi import Depends, FastAPI, Query
 
 from .bus import HUMAN, SYSTEM, Bus
+from .caps import cap_zone
 from .models import Thread, utcnow
 from .store import Store
 
@@ -87,32 +88,61 @@ def task_cost(store: Store, t: Thread) -> dict[str, Any]:
                     "marketplace pays (in simulated credits) when the result is approved."}
 
 
+def _window_spend(store: Store, t: Thread, since: datetime, today: datetime, now: datetime,
+                  by_agent: dict[str, float]) -> tuple[float, float, int]:
+    """What one thread's own messages cost in the window and today, and their tokens; adds to by_agent.
+
+    Counts each message by when it was sent, not when its thread started, and only the thread's own
+    messages: a plan's parent thread carries its steps' total in `spent_usd`, which would count it twice.
+    """
+    window = day = 0.0
+    tokens = 0
+    for env in store.thread_messages(t.id, 0, 10_000):
+        if not since <= env.created_at <= now:
+            continue
+        tokens += env.tokens_used or 0
+        if not env.cost_usd:
+            continue
+        window += env.cost_usd
+        by_agent[env.sender] = round(by_agent.get(env.sender, 0.0) + env.cost_usd, 6)
+        if env.created_at >= today:
+            day += env.cost_usd
+    return window, day, tokens
+
+
 def cost_summary(store: Store, days: int = 7, now: datetime | None = None, limit: int = 1000) -> dict[str, Any]:
-    """Spending over the last `days` days: totals, by agent, by type of work, the costliest tasks."""
+    """Spending over the last `days` days: totals, by agent, by type of work, the costliest tasks.
+
+    Money counts on the day it was spent (each message's own time), so a task started last week that
+    spent today shows in today's and this week's spend. "Today" starts at midnight in the owner's time
+    zone, the same day the cost caps count.
+    """
     now = now or utcnow()
     since = now - timedelta(days=days)
-    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    threads = [t for t in store.list_threads(limit) if t.created_at >= since]
+    today = now.astimezone(cap_zone()).replace(hour=0, minute=0, second=0, microsecond=0)
     names = {a.id: a.name for a in store.list_agents()}
     by_agent: dict[str, float] = {}
     by_kind: dict[str, dict[str, Any]] = {}
+    threads: list[Thread] = []
+    total = today_usd = 0.0
     tokens = 0
-    for t in threads:
+    for t in store.list_threads(limit):
+        if t.updated_at < since:
+            continue  # nothing sent on it in the window
+        spent, spent_today, used = _window_spend(store, t, since, today, now, by_agent)
+        if spent <= 0 and not since <= t.created_at <= now:
+            continue  # neither opened nor spent on in the window
+        threads.append(t)
+        total, today_usd, tokens = total + spent, today_usd + spent_today, tokens + used
         k = by_kind.setdefault(t.kind or "general", {"kind": t.kind or "general", "tasks": 0, "cost_usd": 0.0})
         k["tasks"] += 1
-        k["cost_usd"] = round(k["cost_usd"] + t.spent_usd, 6)
-        if t.spent_usd <= 0:
-            continue
-        for env in store.thread_messages(t.id, 0, 10_000):
-            if env.cost_usd:
-                by_agent[env.sender] = round(by_agent.get(env.sender, 0.0) + env.cost_usd, 6)
-            tokens += env.tokens_used or 0
-    total = round(sum(t.spent_usd for t in threads), 6)
+        k["cost_usd"] = round(k["cost_usd"] + spent, 6)
+    total = round(total, 6)
     finished = [t for t in threads if t.state.value in ("done", "failed")]
     flagged = [t for t in threads if (budget_share(t) or 0) >= NEAR_BUDGET]
     return {
         "days": days, "since": since.isoformat(), "tasks": len(threads), "total_usd": total, "tokens": tokens,
-        "today_usd": round(sum(t.spent_usd for t in threads if t.created_at >= today), 6),
+        "today_usd": round(today_usd, 6),
         "average_per_finished_task_usd": round(sum(t.spent_usd for t in finished) / len(finished), 6) if finished else None,
         "by_agent": sorted(({"agent": names.get(a, "you" if a == HUMAN else a), "cost_usd": c} for a, c in by_agent.items()),
                            key=lambda r: -r["cost_usd"]),

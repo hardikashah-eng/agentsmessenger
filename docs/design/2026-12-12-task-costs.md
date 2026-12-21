@@ -60,8 +60,9 @@ flowchart LR
 - `task_cost(store, thread)`: walks the thread's messages once and groups cost, tokens and message counts by
   sender. It includes a one-line note that costs are self-reported and that the agreed price is paid in
   simulated credits, so nobody mistakes either for a bill.
-- `cost_summary(store, days)`: threads created in the window (up to 1,000), with totals, per agent (from
-  message costs), per type of work (from the router's classification), the five costliest, those at 80% or
+- `cost_summary(store, days)`: threads opened or spent on in the window (up to 1,000), with totals and today's
+  spend summed from message costs by each message's own time (see `2026-12-21-cost-summary-by-message-time.md`),
+  per agent (from message costs), per type of work (from the router's classification), the five costliest, those at 80% or
   more of their budget, and the average per finished task.
 - `Home._row` adds `cost` and `cost_usd`; `Home.summary` adds `spend`. The home page appends the label to
   in-progress and finished rows and shows the weekly headline above "Recently finished".
