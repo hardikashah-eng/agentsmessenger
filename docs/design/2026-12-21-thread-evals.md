@@ -123,7 +123,7 @@ a zero-cost baseline is not computed. The verdict, in order:
   cost and turns rises and falls, a zero-cost baseline, a mix shift that raw rates would call a
   regression, no shared type of work, splitting by time with and without a zone.
 - A real `Bus` and `Store`: turns after the ask, cost, the three outcomes; reading the database file
-  leaves it and its WAL byte-for-byte unchanged.
+  leaves every existing file byte-for-byte unchanged (SQLite may add its empty -wal and -shm files beside a WAL database).
 - CLI: report-only by default, exit 1 with `--fail-on-regression`, thresholds from flags, `--dump`,
   exit 2 with a message on bad input.
 - Observer API: 401 without the token, scores, split, 422 on a bad time (needs FastAPI's TestClient).
