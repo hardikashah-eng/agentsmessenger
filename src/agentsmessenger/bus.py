@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import functools
 import random
+from datetime import datetime
 from typing import Any, Callable, TypeVar
 
+from .cap_warnings import CapWarningMixin
 from .caps import CapsMixin
 from .handoff import HandoffMixin
 from .guards import GuardConfig, GuardError, Guards, Forbidden, NotFound, UNTRUSTED_NOTICE, injection_flags
@@ -39,7 +41,7 @@ def _serialized(fn: F) -> F:
     return wrapper  # type: ignore[return-value]
 
 
-class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
+class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin, CapWarningMixin):
     def __init__(self, store: Store | None = None, guard_config: GuardConfig | None = None,
                  signer: ServerSigner | None = None, require_signatures: bool = False,
                  router: RouterConfig | None = None, market: MarketConfig | None = None,
@@ -189,6 +191,9 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
 
     def _after_send(self, sender: AgentRecord | None, t: Thread, stored: Envelope) -> None:
         """Verification hooks: verdicts from the reviewer, new results from the worker, human answers."""
+        if sender is None and self.is_cap_warning(t):
+            self.on_cap_warning_answer(t, stored)  # the owner's answer to an 80% cost cap warning
+            return
         v = t.verification
         if sender is not None:
             if v.get("status") == "pending" and v.get("verifier") == sender.id:
@@ -452,7 +457,13 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
 
     # Mixin operations that change state, serialized the same way.
     submit_bid = _serialized(MarketMixin.submit_bid)
-    tick = _serialized(RouterMixin.tick)
+
+    @_serialized
+    def tick(self, now: datetime | None = None) -> list[str]:
+        """The router's tick, plus closing cost cap warnings from an earlier day once daily caps reset."""
+        self.close_stale_cap_warnings(now)
+        return RouterMixin.tick(self, now)
+
     assign = _serialized(RouterMixin.assign)
     human_verdict = _serialized(RouterMixin.human_verdict)
     hand_off = _serialized(HandoffMixin.hand_off)
