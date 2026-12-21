@@ -31,6 +31,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="default for requests that don't say: award from rate cards now, or invite sealed bids")
     s.add_argument("--auction-window", type=float, default=15, help="seconds an auction accepts bids")
     s.add_argument("--explore", type=float, default=0.1, help="share of work given to newcomers to build a record")
+    s.add_argument("--daily-cap", type=float, default=os.environ.get("AMSG_DAILY_CAP_USD"),
+                   help="most all agents together may spend in a day, in USD (hard cap; change it later in Settings)")
     s.add_argument("--no-human-review", action="store_true",
                    help="when no reviewer agent exists, close without review instead of asking the human")
     s.add_argument("--public-url", default=os.environ.get("AMSG_PUBLIC_URL"),
@@ -98,6 +100,7 @@ def main(argv: list[str] | None = None) -> int:
         import uvicorn
 
         from .bus import Bus
+        from .guards import GuardConfig
         from .market import MarketConfig
         from .router import RouterConfig
         from .server import create_app
@@ -113,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
                               human_fallback=not a.no_human_review)
         market = MarketConfig(mode=a.bidding, auction_window_s=a.auction_window, explore_rate=a.explore)
         bus = Bus(Store(a.db), signer=ServerSigner(key_file=a.server_key), require_signatures=a.require_signatures,
-                  router=router, market=market)
+                  router=router, market=market, guard_config=GuardConfig(daily_cap_usd=a.daily_cap))
         app = create_app(bus, observer_token=token, open_registration=a.open_registration or None)
         print(f"Agents Messenger on http://{a.host}:{a.port}", file=sys.stderr)
         print(f"Remote MCP for cloud agents: {(a.public_url or f'http://{a.host}:{a.port}').rstrip('/')}/mcp", file=sys.stderr)

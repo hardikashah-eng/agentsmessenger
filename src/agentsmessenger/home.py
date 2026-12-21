@@ -160,6 +160,11 @@ class Home:
             app, thing = OAUTH_APPS[a.kind]
             items.append({"level": "problem", "text": f"{app}'s sign-in has expired.",
                           "fix": f"In {app}, remove the Agents Messenger {thing} and add it again."})
+        cap = self.bus.cap_status(a, now)
+        if cap["capped"]:
+            items.append({"level": "warn", "text": f"{cap['reason']}.",
+                          "fix": "Raise the cap under Settings, or wait for it to reset." if cap["limited_by"] != "total"
+                          else "Raise its overall cap under Settings to use it again."})
         st = self.store.stats(a.id)
         if st.get("timeouts", 0) >= 2:
             items.append({"level": "warn", "text": f"Missed {int(st['timeouts'])} tasks by not picking them up in time.",

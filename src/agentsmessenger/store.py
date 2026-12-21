@@ -111,6 +111,12 @@ CREATE TABLE IF NOT EXISTS agent_stats (
   reviews INTEGER NOT NULL DEFAULT 0,
   cost_usd REAL NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS spend_daily (
+  account TEXT NOT NULL,       -- an agent id, or * for all agents together
+  day TEXT NOT NULL,           -- YYYY-MM-DD in the owner's time zone
+  cost_usd REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY (account, day)
+);
 """
 
 CREATE_MARKET = """
@@ -631,6 +637,18 @@ class Store:
         with self._lock, self._db:
             self._db.execute("INSERT OR IGNORE INTO agent_stats(agent_id) VALUES (?)", (agent_id,))
             self._db.execute(f"UPDATE agent_stats SET {sets} WHERE agent_id = ?", [*deltas.values(), agent_id])
+
+    def add_spend(self, agent_id: str, day: str, cost_usd: float) -> None:
+        """Count what an agent spent toward a day's cost caps: its own row and the all-agents row."""
+        with self._lock, self._db:
+            self._db.executemany(
+                "INSERT INTO spend_daily(account, day, cost_usd) VALUES (?,?,?) "
+                "ON CONFLICT(account, day) DO UPDATE SET cost_usd = cost_usd + excluded.cost_usd",
+                [(agent_id, day, cost_usd), ("*", day, cost_usd)])
+
+    def spent_on(self, account: str, day: str) -> float:
+        r = self._db.execute("SELECT cost_usd FROM spend_daily WHERE account=? AND day=?", (account, day)).fetchone()
+        return float(r[0]) if r else 0.0
 
     def stats(self, agent_id: str) -> dict[str, float]:
         r = self._db.execute("SELECT * FROM agent_stats WHERE agent_id=?", (agent_id,)).fetchone()

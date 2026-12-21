@@ -135,6 +135,8 @@ class HandoffMixin:  # pylint: disable=too-few-public-methods
                 raise GuardError("handoff_to_self", "hand it to another agent", 422)
             if target.paused:
                 raise GuardError("agent_paused", f"{target.name} is paused", 409)
+            if not self.can_take_work(target):
+                raise GuardError("cost_cap_reached", f"{target.name} has reached a cost cap", 409)
             if target.id == t.creator:
                 raise GuardError("handoff_to_creator", "the agent that asked for the work can't take it", 422)
         reason = f"{agent.name} handed it off: {_clip(body.summary, 160)}"
