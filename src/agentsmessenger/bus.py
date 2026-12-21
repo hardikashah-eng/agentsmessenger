@@ -18,6 +18,7 @@ from .models import (
     Address, AgentCard, AgentRecord, ContextPack, Delivery, Envelope, EnvelopeIn, Intent,
     Thread, ThreadState, TRANSITIONS, TERMINAL, estimate_tokens,
 )
+from .principals import check_on_behalf_of
 from .router import HUMAN, SYSTEM, RouterConfig, RouterMixin
 from .signing import ServerSigner, valid_public_key, verify
 from .store import Store
@@ -128,6 +129,7 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
             thread = self._thread(env.thread_id)
             if sender and sender.id not in thread.participants and not self._can_join(sender, thread):
                 raise Forbidden("not a participant of this thread")
+        check_on_behalf_of(self.store, sender, env, thread)  # who the work is for: backed, or listed / refused (principals.py)
 
         if env.memory_refs:
             self.check_memory_refs(sender.id if sender else None, env.memory_refs)
