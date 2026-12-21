@@ -66,6 +66,12 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
         if agent.public_key and card.public_key != agent.public_key:
             # Rotating or removing a key must be done by the observer (re-register), not by a token holder.
             raise Forbidden("public_key cannot be changed with an agent token")
+        if "owner" not in card.model_fields_set:
+            card = card.model_copy(update={"owner": agent.owner})  # a card sent without an owner keeps the one on file
+        elif card.owner != agent.owner:
+            # Reviewer selection keeps one owner's agents from checking each other's work, so the owner is set
+            # when the agent is added (observer) and can't be dropped or swapped with the agent's own token.
+            raise Forbidden("owner cannot be changed with an agent token; re-register the agent to change it")
         self._check_card(card)
         return self.store.update_card(agent.id, card)
 
