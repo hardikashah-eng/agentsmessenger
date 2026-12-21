@@ -289,6 +289,20 @@ def estimate_tokens(obj: Any) -> int:
     return max(1, (len(s) + 3) // 4)
 
 
+# The longest ETA the bus will plan around: one year. Agent cards above it are refused, and any ETA above it (an
+# older card, a bid) counts as unknown. Far past any real job, and far short of the ~7,900 years after which
+# `now + timedelta(seconds=eta)` overflows datetime and used to leave the request stored but never routed.
+MAX_ETA_S = 365 * 86400.0
+
+
+def bounded_eta_s(eta: Any) -> float | None:
+    """An ETA the bus can turn into a due time: a number of seconds from 0 to MAX_ETA_S. Anything else
+    (too large, infinite, NaN, negative, not a number) is None, which means unknown."""
+    if isinstance(eta, bool) or not isinstance(eta, (int, float)):
+        return None
+    return eta if 0 <= eta <= MAX_ETA_S else None  # NaN fails both comparisons
+
+
 class MemoryWrite(BaseModel):
     """Create or update (by key) a memory item owned by the calling agent."""
 

@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any
 from .signoff import SignoffMixin
 from .guards import Forbidden, GuardError, NotFound
 from .models import (AgentRecord, Envelope, EnvelopeIn, Intent, SkillCard, Thread, ThreadState, TERMINAL, estimate_tokens,
-                     utcnow)
+                     bounded_eta_s, utcnow)
 
 if TYPE_CHECKING:
     from .market import MarketConfig
@@ -270,11 +270,12 @@ class RouterMixin(SignoffMixin):  # pylint: disable=too-few-public-methods  # si
     @staticmethod
     def _explain(best: dict[str, Any], others: list[dict[str, Any]], kind: str | None) -> str:
         cost = f"${best['price_usd']:.3f}/request" if best["price_usd"] is not None else "price unknown"
+        eta = bounded_eta_s(best.get("eta_s"))  # same rule as estimate_fields: int() of infinity would raise
         why = f"Router: {kind or 'request'} work assigned to {best['name']} ({best['capability']}; {cost}; " \
               f"{best['rating']}★ from {best['tasks']} {kind or ''} tasks; value ${best['value_usd']:.4f} per approved " \
               f"result; {'online' if best['online'] else 'not seen recently'}" + \
-              (f"; ETA {int(best['eta_s'])}s" + (f", usually {best['eta_slip']}x that" if best.get("eta_slip", 1) != 1 else "")
-               if best.get("eta_s") else "") + \
+              (f"; ETA {int(eta)}s" + (f", usually {best['eta_slip']}x that" if best.get("eta_slip", 1) != 1 else "")
+               if eta else "") + \
               ("; a newcomer getting a chance to build a record" if best.get("explored") else "") + ")."
         if others:
             why += " Next in line: " + ", ".join(f"{o['name']} (${o['value_usd']:.4f})" for o in others[:3]) + "."
