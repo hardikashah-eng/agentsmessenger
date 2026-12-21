@@ -82,8 +82,8 @@ def _deadline(text: str, now: datetime, tz: timezone | ZoneInfo) -> tuple[dateti
                 if not 1 <= h <= 12:
                     continue
                 h = h % 12 + (12 if ampm.lower() == "pm" else 0)
-            elif minute is None and h <= 7:
-                h += 12  # "by 5" means 5 PM, not 5 AM
+            elif 1 <= h <= 7 and not hour.startswith("0"):
+                h += 12  # "by 5" and "by 5:30" mean the afternoon; "by 05:30" is a 24-hour time
             if h > 23 or mi > 59:
                 continue
         else:
