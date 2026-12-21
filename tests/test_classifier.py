@@ -101,7 +101,7 @@ def test_known_kinds_come_from_the_registry(bus):
 def test_valid_answer_splits_labels_and_routes_by_kind(bus):
     fake = FakeClassifier(two_parts())
     planner = Planner(bus, classifier=fake)
-    assert fake.calls == []
+    assert not fake.calls
     preview = planner.preview(PlanIn(text=ASK))
     assert preview["steps"] == [{"n": 1, "text": "Research how teams adopt agent protocols", "depends_on": [], "kind": "research"},
                                 {"n": 2, "text": "Write a short blog post from the research", "depends_on": [1], "kind": "writing"}]
@@ -131,7 +131,7 @@ def test_modes_override_the_models_dependencies(bus):
 def test_explicit_steps_skip_the_classifier(bus):
     fake = FakeClassifier(two_parts())
     out = Planner(bus, classifier=fake).preview(PlanIn(text="launch", steps=["research the market", "write the brief"]))
-    assert fake.calls == [] and "classifier" not in out
+    assert not fake.calls and "classifier" not in out
 
 
 def test_one_task_answer_falls_back_to_the_rules(bus):
@@ -185,7 +185,7 @@ def test_spending_cap_skips_the_call(bus):
     bus.set_messenger_cap(0.01)
     fake = FakeClassifier(two_parts(), max_cost=0.02)
     out = Planner(bus, classifier=fake).preview(PlanIn(text=LIST_ASK))
-    assert fake.calls == [] and out["classifier"]["reason"] == "spending_cap"
+    assert not fake.calls and out["classifier"]["reason"] == "spending_cap"
     fake.max_cost = 0.001
     assert Planner(bus, classifier=fake).preview(PlanIn(text=ASK))["classifier"]["used"]
 
