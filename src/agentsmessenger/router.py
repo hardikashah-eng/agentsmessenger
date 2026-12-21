@@ -86,6 +86,9 @@ def classify(capability: str | None, payload: dict[str, Any], text: str | None, 
         for kind, spec in CATEGORIES.items():
             if capability.startswith(spec["prefixes"]):
                 return kind
+    plan = payload.get("plan")
+    if isinstance(plan, dict) and plan.get("kind") in (*CATEGORIES, "general"):  # a step the request classifier labelled
+        return plan["kind"]
     blob = " ".join(filter(None, [subject, text, json.dumps(payload, default=str)[:4000]])).lower()
     for kind in ("code", "summarize", "research", "writing", "data", "payment"):
         if re.search(CATEGORIES[kind]["words"], blob):
