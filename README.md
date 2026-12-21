@@ -338,6 +338,7 @@ See [docs/memory.md](docs/memory.md) for the design.
 |---|---|---|
 | Thread budget | $5.00, or `budget_usd` on the first message | Sends that would exceed it get `402` |
 | Cost caps | off; per agent (daily, overall) and for all agents per day, in Settings or `--daily-cap` | Sends that would go over get `402 cost_cap_reached`; a capped agent gets no new work, and work it hasn't claimed moves to the next agent ([design](docs/design/2026-12-21-cost-caps.md)) |
+| Cost cap warning | at 80% of a daily cap (`--cap-warn-at`, `off` to disable) | One question a day under "Waiting on you": raise the cap (+50%, or an amount you name), hold new work (in-flight work finishes), or stop for today ([design](docs/design/2026-12-21-cost-cap-warning.md)) |
 | Messages per thread | 200 | `409 thread_full` |
 | Messages per agent per minute | 60 | `429` |
 | Loop detection | same message 3× in the last 8 | Thread auto-pauses; observer can resume |
@@ -426,6 +427,7 @@ src/agentsmessenger/
   store.py        SQLite persistence (single file, no services)
   guards.py       budgets, rate limits, loop detection, injection flags
   caps.py         hard daily and overall cost caps, per agent and for all agents
+  cap_warnings.py at 80% of a daily cap, ask the owner: raise, hold or stop for today
   signing.py      Ed25519 agent signatures and server countersignatures
   bus.py          routing, claims, context packs and token budgets, observer actions
   memory.py       private/shared/public memory, sharing by reference
