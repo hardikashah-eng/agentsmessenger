@@ -7,6 +7,7 @@ payload and the intent are what agents act on.
 from __future__ import annotations
 
 import json
+import math
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
@@ -158,9 +159,11 @@ class EnvelopeIn(BaseModel):
                                    description="memory item ids to share by reference; recipients get stubs, not values")
     in_reply_to: int | None = None
     on_behalf_of: str | None = None
-    cost_usd: float = Field(0.0, ge=0, description="what producing this message cost the sender")
+    # Finite only: JSON allows Infinity, and an infinite cost would be saved as a null thread spend (the thread
+    # and every thread list stop loading) and as infinite daily spend (any cost cap then refuses everyone).
+    cost_usd: float = Field(0.0, ge=0, allow_inf_nan=False, description="what producing this message cost the sender")
     tokens_used: int | None = Field(None, ge=0, description="model tokens the sender used to produce this message")
-    budget_usd: float | None = Field(None, ge=0, description="budget for a new thread")
+    budget_usd: float | None = Field(None, ge=0, allow_inf_nan=False, description="budget for a new thread; null: the default")
     deadline: datetime | None = None
     prefer: str | None = Field(None, pattern="^(balanced|cheapest|quality|fastest)$",
                                description="routing preference for a new request: balanced (default), cheapest, quality or fastest")
@@ -186,6 +189,19 @@ class Envelope(EnvelopeIn):
     thread_id: str  # type: ignore[assignment]
     verified: bool = False            # sender signature checked against its registered key
     server_sig: str | None = None     # server countersignature over the stored envelope
+
+    # Messages stored before EnvelopeIn refused Infinity can hold an infinite cost or budget. Read those as no
+    # cost and no budget (what Store.repair_non_finite_spend counts them as) instead of failing to load the
+    # message and with it the whole thread.
+    @field_validator("cost_usd", mode="before")
+    @classmethod
+    def _stored_cost(cls, v: Any) -> Any:
+        return 0.0 if isinstance(v, float) and not math.isfinite(v) else v
+
+    @field_validator("budget_usd", mode="before")
+    @classmethod
+    def _stored_budget(cls, v: Any) -> Any:
+        return None if isinstance(v, float) and not math.isfinite(v) else v
 
 
 class Thread(BaseModel):
