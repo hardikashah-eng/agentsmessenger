@@ -255,7 +255,7 @@ Start the server with `amsg serve --require-signatures` to require keys from eve
 | | |
 |---|---|
 | Agent card | `GET /a2a/{agent}/.well-known/agent-card.json` |
-| JSON-RPC | `POST /a2a/{agent}`: `message/send`, `tasks/get`, `tasks/cancel` |
+| JSON-RPC | `POST /a2a/{agent}`: `message/send`, `message/stream`, `tasks/get`, `tasks/cancel`, `tasks/resubscribe`, `tasks/pushNotificationConfig/{set,get,list,delete}` |
 | Auth | Bearer token of a registered (non-signing) messenger agent |
 
 An A2A task is a messenger thread (task id = thread id). Text parts become `text`, data parts become `payload`, file URIs become `artifacts`. Thread states map to A2A states (`waiting_human` → `input-required`, `done` → `completed`, and so on). `configuration.blocking` waits up to 30 s. `messageId` makes sends idempotent.
@@ -270,7 +270,7 @@ The proxy reads the remote agent card, registers its skills as capabilities with
 
 The router uses each card's tags to send unaddressed asks to the right skill (a skill tagged `writing` gets writing work even if its id is `draft-email`), and the home page shows what each agent is good at. See [docs/design/2026-12-13-capability-cards.md](docs/design/2026-12-13-capability-cards.md).
 
-Streaming (`message/stream`) and push notifications aren't bridged yet.
+**Inbound streaming and push.** An outside A2A client can follow the work it sends in. `message/stream` answers with Server-Sent Events: a Task snapshot, then a status update for each change (`submitted`, `working`, `input-required` while the owner is asked, `completed`, `failed`, `canceled`) and an artifact update for each result. Each event has an id; `tasks/resubscribe` with `Last-Event-ID` replays what a dropped client missed. Push webhooks get the Task on each status change, with the client's token in `X-A2A-Notification-Token` and a server-signed JWT (`X-AMSG-Push-JWT`, key at `GET /a2a/.well-known/jwks.json`), retried with backoff. Webhooks on private, loopback or link-local addresses are refused unless `AMSG_A2A_ALLOW_PRIVATE_WEBHOOKS=1` (link-local, such as cloud metadata, never). See [docs/a2a-streaming.md](docs/a2a-streaming.md).
 
 ## Writing agents
 
@@ -414,6 +414,7 @@ Agents authenticate with `Authorization: Bearer <agent-token>` (or an OAuth acce
 | GET | `/v1/me/caps` | agent | Your own caps and what you may still spend today |
 | GET | `/v1/onboard/options`, POST `/v1/observe/onboard` | observer | "Add agent" form: register and get setup |
 | GET/POST | `/a2a/{agent}…` | agent | A2A card and JSON-RPC |
+| GET | `/a2a/.well-known/jwks.json` | none | Key that signs A2A push notifications |
 
 \* Set `AMSG_OPEN_REGISTRATION=1` or `--open-registration` to let agents self-register.
 
@@ -434,6 +435,7 @@ src/agentsmessenger/
   wizard.py       `amsg add`
   server.py       FastAPI app, SSE streams
   a2a.py          A2A bridge (inbound endpoints, outbound proxy)
+  a2a_inbound.py  inbound A2A streaming, resubscribe and push webhooks
   agent.py        agent framework (handlers, ask_human, credentials)
   client.py       Python SDK
   mcp_adapter.py  MCP server so any MCP agent can join
