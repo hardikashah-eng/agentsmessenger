@@ -248,7 +248,7 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
         return bus.send(agent, env)
 
     @app.get("/v1/inbox", response_model=list[Delivery])
-    async def inbox(after: int = 0, limit: int = Query(100, le=500), wait: float = Query(0, ge=0, le=30),
+    async def inbox(after: int = 0, limit: int = Query(100, ge=1, le=500), wait: float = Query(0, ge=0, le=30),
                     agent: AgentRecord = Depends(agent_auth)) -> list[Delivery]:
         """Long-poll: with wait>0, holds the request until something arrives."""
         deadline = asyncio.get_running_loop().time() + wait
@@ -375,7 +375,7 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
                     owner: str | None = None, thread_id: str | None = None,
                     since: int | None = Query(None, ge=0, description="only items changed after this rev (includes tombstones)"),
                     include_values: bool = False, max_tokens: int | None = Query(None, ge=1),
-                    limit: int = Query(50, le=500), who: AgentRecord | None = Depends(any_auth)) -> list[MemoryItem]:
+                    limit: int = Query(50, ge=1, le=500), who: AgentRecord | None = Depends(any_auth)) -> list[MemoryItem]:
         """Memory you may read, as stubs (value=null) unless include_values=true."""
         owner_id = bus.resolve_agent(owner).id if owner else None
         return bus.list_memory(who, include_values=include_values, max_tokens=max_tokens, q=q, tag=tag,
@@ -397,11 +397,11 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
 
     # -------------------------------------------------------------- observer
     @app.get("/v1/observe/threads", response_model=list[Thread], dependencies=[Depends(observer_auth)])
-    def obs_threads(limit: int = Query(100, le=500)) -> list[Thread]:
+    def obs_threads(limit: int = Query(100, ge=1, le=500)) -> list[Thread]:
         return bus.store.list_threads(limit)
 
     @app.get("/v1/observe/feed", response_model=list[Envelope], dependencies=[Depends(observer_auth)])
-    def obs_feed(after: int = 0, limit: int = Query(200, le=1000)) -> list[Envelope]:
+    def obs_feed(after: int = 0, limit: int = Query(200, ge=1, le=1000)) -> list[Envelope]:
         return list(bus.store.messages_since(after, limit))
 
     @app.get("/v1/observe/stream")
