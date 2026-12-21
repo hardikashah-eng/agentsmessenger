@@ -619,10 +619,10 @@ async def _sse(request: Request, bus: Bus, cursor: int, fetch: Callable[[int], l
                 cursor = max(cursor, seq)
                 yield f"id: {seq}\nevent: {event}\ndata: {data}\n\n".encode()
                 sent += 1
-                if max_events > 0 and sent >= max_events:
+                if 0 < max_events <= sent:
                     return
         now = loop.time()
-        if timeout > 0 and now - started >= timeout:
+        if 0 < timeout <= now - started:
             return
         if now - last_beat >= heartbeat:
             last_beat = now
