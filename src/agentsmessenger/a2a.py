@@ -99,6 +99,16 @@ def envelope_to_message(e: Envelope, t: Thread) -> dict[str, Any]:
     }
 
 
+def _review_verdict_ids(bus: Bus, t: Thread) -> set[str]:
+    """Artifact ids of reviewers' verdicts: results that answer the router's review requests.
+    A verdict judges the work; it isn't the task's output, so callers must not get it as an artifact."""
+    review_reqs = {int(k) for k, m in (t.routing.get("messages") or {}).items() if m.get("kind") == "verification"}
+    if not review_reqs:
+        return set()
+    return {f"seq-{m.seq}" for m in bus.store.thread_messages(t.id, 0, 10_000)
+            if m.intent == Intent.result and m.in_reply_to in review_reqs}
+
+
 def thread_to_task(bus: Bus, t: Thread, history: int = 20) -> dict[str, Any]:
     # The latest messages, newest first until there are enough; results come from the whole thread.
     msgs: list[Envelope] = []
@@ -116,6 +126,8 @@ def thread_to_task(bus: Bus, t: Thread, history: int = 20) -> dict[str, Any]:
         {"artifactId": f"seq-{m.seq}", "name": "result", "parts": envelope_to_parts(m)}
         for m in bus.store.iter_thread(t.id) if m.sender_kind != "system" and m.intent == Intent.result
     ]
+    verdicts = _review_verdict_ids(bus, t)
+    artifacts = [a for a in artifacts if a["artifactId"] not in verdicts]
     return {
         "kind": "task", "id": t.id, "contextId": t.id, "status": status, "artifacts": artifacts,
         "history": [envelope_to_message(m, t) for m in msgs[-history:]] if history else [],
