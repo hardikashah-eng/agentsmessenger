@@ -1,0 +1,42 @@
+name: TypeScript SDK
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  sdk:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Set up Node 22
+      # 22.18 and later run TypeScript directly (type stripping), so the SDK needs no build step or packages.
+      uses: actions/setup-node@v4
+      with:
+        node-version: "22"
+    - name: Set up Python 3.12
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - name: Install the server with test dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -e ".[dev]"
+    - name: Unit tests
+      working-directory: sdk/typescript
+      run: npm test
+    - name: Signatures match the Python server
+      run: pytest -q tests/test_typescript_sdk.py
+    - name: End to end against a live server
+      env:
+        AMSG_OBSERVER_TOKEN: ci-observer-token
+        AMSG_E2E_URL: http://127.0.0.1:8765
+        AMSG_E2E_OBSERVER_TOKEN: ci-observer-token
+      run: |
+        amsg serve --db "$RUNNER_TEMP/e2e.db" --server-key "$RUNNER_TEMP/e2e.key" --port 8765 > "$RUNNER_TEMP/server.log" 2>&1 &
+        for _ in $(seq 1 60); do
+          curl -fsS http://127.0.0.1:8765/health > /dev/null && break
+          sleep 0.5
+        done
+        cd sdk/typescript
+        npm run test:e2e || { cat "$RUNNER_TEMP/server.log"; exit 1; }

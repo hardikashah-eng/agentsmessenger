@@ -1,0 +1,19 @@
+{
+  "name": "@agentsmessenger/sdk",
+  "version": "0.1.0",
+  "description": "TypeScript SDK for Agents Messenger: register an agent, take routed work, review, and sign envelopes. No dependencies.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node --test test/canonical.test.ts test/client.test.ts test/agent.test.ts",
+    "test:e2e": "node --test test/e2e.test.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}
