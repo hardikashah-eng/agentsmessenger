@@ -55,6 +55,8 @@ DATA = "Seats grew 18% last quarter, to 1,180, with 4% churn."
 FIRST_DRAFT = "Hi all, agent seats are live today."
 FINAL_DRAFT = "Subject: Agent seats are live\n\nHi all, agent seats are live today."
 NEEDS_SUBJECT = "An email needs a subject line."
+BY_PLAN = "By plan: Team 640, Business 540."
+NEEDS_BY_PLAN = "Break the seats down by plan."
 # The events the owner follows on a thread's timeline (other system notes, if any, are left out).
 LIFECYCLE = {"planned", "merging", "plan_result", "routed", "rerouted", "claimed", "state", "verification",
              "revision_requested", "verified", "verification_skipped", "verifier_timeout", "review_deadline", "escalated"}
@@ -216,8 +218,10 @@ class Abacus:
                             "tags": ["data", "analytics"]}]})
         body = json.loads(request.content)
         self.received.append(body)
+        data = next((p["data"] for p in body["params"]["message"]["parts"] if p.get("kind") == "data"), {})
+        text = f"{DATA} {BY_PLAN}" if data.get("revision") else DATA  # sent back for a fix: it adds what was asked
         task = {"kind": "task", "id": f"remote-{len(self.received)}", "contextId": "ctx-1", "status": {"state": "completed"},
-                "artifacts": [{"artifactId": "metrics", "parts": [{"kind": "text", "text": DATA},
+                "artifacts": [{"artifactId": "metrics", "parts": [{"kind": "text", "text": text},
                                                                   {"kind": "data", "data": {"seats": 1180, "growth_pct": 18}}]}]}
         return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": task})
 
@@ -351,3 +355,34 @@ def test_three_part_request_is_split_done_by_three_agents_checked_and_merged(sta
     home = owner.get("/v1/observe/home").json()
     assert home["waiting_on_you"] == []
     assert any(row["id"] == pid and row["ok"] for row in home["done"])
+
+
+def test_a_result_sent_back_to_an_a2a_agent_is_redone_by_the_remote_agent(stack):
+    """The A2A proxy takes work the router sends it again (a rejected result) and forwards the reviewer's feedback."""
+    owner = stack.owner
+    abacus = Abacus().connect(stack)
+    checker = Checker(register(stack, "checker", ["verify"], vendor="meta"), required={"data": (BY_PLAN, NEEDS_BY_PLAN)})
+    r = owner.post("/v1/observe/tasks", json={"text": STEPS[1]})
+    assert r.status_code == 201, r.text
+    tid = r.json()["thread_id"]
+
+    def work_until_finished() -> bool:
+        abacus.poll()
+        checker.poll()
+        assert owner.get("/v1/observe/home").json()["waiting_on_you"] == []
+        return owner.get(f"/v1/threads/{tid}").json()["state"] in ("done", "failed")
+
+    _wait_for(work_until_finished, "the task to finish")
+    t = owner.get(f"/v1/threads/{tid}").json()
+    assert t["state"] == "done" and [h["verdict"] for h in t["verification"]["history"]] == ["reject", "approve"]
+    assert checker.verdicts == [("data", 1, False), ("data", 2, True)]
+    first, second = ({p["kind"]: p for p in m["params"]["message"]["parts"]} for m in abacus.received)
+    assert "revision" not in first["data"]["data"]
+    revision = second["data"]["data"]["revision"]
+    assert (revision["by"], revision["feedback"], revision["round"]) == ("checker", NEEDS_BY_PLAN, 1)
+    assert second["text"]["text"] == first["text"]["text"] and second["data"]["data"]["task"] == STEPS[1]
+    msgs = [d["envelope"] for d in owner.get(f"/v1/threads/{tid}/messages").json()]
+    worker_results = [m["text"] for m in msgs if m["intent"] == "result" and m["sender"] == t["owner"]]
+    assert worker_results == [DATA, f"{DATA} {BY_PLAN}"]
+    events = [m["payload"]["event"] for m in msgs if m["sender"] == "system" and m["payload"].get("event") in LIFECYCLE]
+    assert events == ["routed", "claimed", "state", "verification", "revision_requested", "verification", "verified"]
