@@ -465,6 +465,8 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
     def human_pause_agent(self, agent_ref: str, paused: bool) -> AgentRecord:
         a = self.resolve_agent(agent_ref)
         self.store.set_agent_paused(a.id, paused)
+        if paused and not a.paused:  # work routed to it but not yet claimed moves on now, as at a cost cap
+            self.release_assigned_work(a, f"{a.name} was paused")
         return self.resolve_agent(a.id)
 
     @_serialized
