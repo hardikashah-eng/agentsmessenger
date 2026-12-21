@@ -27,7 +27,9 @@ Web Push senders are follow-ups that plug into one function each.
 
 - Notify only about things that need the owner: questions (`waiting_human`) and results only the owner can
   check (`verifying` with the human as verifier). A review owed by an agent never notifies.
-- One digest per burst: wait `batch_s` (default 60 s) after the newest arrival, then send everything new.
+- One digest per burst: once the oldest new item has waited `batch_s` (default 60 s), send everything new.
+  (Until 2026-12-21 this waited for the newest arrival, which a steady trickle could hold off forever;
+  see 2026-12-21-notify-batch-oldest.md.)
 - One reminder per item still waiting after `remind_after_s` (default 4 h), then silence.
 - Quiet hours in the owner's time zone (including windows that cross midnight), and at most
   `max_per_hour` digests (default 6).
@@ -69,7 +71,7 @@ are forgotten on the next run. The item's age comes from the message time, cappe
 
 1. Notifications off, or no channel: `off`.
 2. Nothing new and no reminder due: `nothing_new`.
-3. Only new items, and the newest arrived less than `batch_s` ago: `batching`.
+3. Only new items, and even the oldest of them has waited less than `batch_s`: `batching`.
 4. Inside quiet hours: `quiet_hours` (they go out when the window ends).
 5. `max_per_hour` digests already sent in the last hour: `rate_limited`.
 6. Otherwise one digest with every new item and every due reminder.
