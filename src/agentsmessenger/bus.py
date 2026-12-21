@@ -14,6 +14,7 @@ from .handoff import HandoffMixin
 from .guards import GuardConfig, GuardError, Guards, Forbidden, NotFound, UNTRUSTED_NOTICE, injection_flags
 from .market import MarketConfig, MarketMixin, label
 from .memory import MemoryMixin
+from .owner_rules import check_owner_rules
 from .models import (
     Address, AgentCard, AgentRecord, ContextPack, Delivery, Envelope, EnvelopeIn, Intent,
     Thread, ThreadState, TRANSITIONS, TERMINAL, estimate_tokens,
@@ -135,6 +136,7 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
         if sender is not None:
             self.guards.check_send(sender_id, sender.paused, env, thread)
             self.check_spend(sender, env.cost_usd)  # hard cost caps: refused, not counted, if it would go over
+            check_owner_rules(self.store, sender, env)  # the owner's plain-English rules: refused before anything is stored
         elif thread is not None and thread.state in TERMINAL:
             raise GuardError("thread_closed", f"thread is {thread.state.value}")
 
