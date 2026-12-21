@@ -140,8 +140,11 @@ dlg.addEventListener("close", () => stopWatch());
 async function start() {
   let s;
   try { s = await api("/v1/session"); } catch (e) { $app.replaceChildren(el("div", { class: "center" }, el("h1", {}, "Can't reach the messenger"), el("p", {}, e.message))); return; }
+  let m = {};  // a teammate's company sign-in (oidc.py), when the owner has set one up
+  try { m = await api("/v1/oidc/status"); } catch (e) {}
+  if (!s.signed_in && m.signed_in) { opts = await api("/v1/onboard/options"); return mainScreen(); }
   if (s.setup_needed) return setupScreen(s);
-  if (!s.signed_in) return loginScreen();
+  if (!s.signed_in) return loginScreen(m);
   opts = await api("/v1/onboard/options");
   mainScreen();
 }
@@ -166,14 +169,15 @@ function setupScreen(s) {
     el("p", {}, "One place where all your AI agents work together: ChatGPT, Muse, Claude and others. First, choose a password so only you can manage it."), form));
   pw.focus();
 }
-function loginScreen() {
+function loginScreen(m = {}) {
   const pw = el("input", { type: "password", id: "pw", autocomplete: "current-password", required: true });
   const err = el("div", { class: "err" });
   $app.replaceChildren(el("div", { class: "center card" }, el("h1", {}, "Agents Messenger"), el("p", {}, "Sign in to manage your agents."),
     el("form", { onsubmit: async (ev) => { ev.preventDefault(); err.textContent = "";
       try { await api("/v1/session/login", "POST", { password: pw.value }); start(); } catch (e) { err.textContent = e.message; } } },
       el("label", { for: "pw" }, "Password"), pw,
-      el("div", { class: "row", style: "margin-top:18px" }, el("button", { class: "primary", type: "submit" }, "Sign in")), err)));
+      el("div", { class: "row", style: "margin-top:18px" }, el("button", { class: "primary", type: "submit" }, "Sign in")), err),
+    m.enabled ? el("p", { class: "muted small" }, "On the team? ", el("a", { href: m.login_url }, "Sign in with your company account")) : null));
   pw.focus();
 }
 
@@ -183,7 +187,7 @@ function mainScreen() {
     el("header", {}, el("h1", {}, "Agents Messenger"),
       el("a", { href: "/console", title: "The detailed view: every thread, message, rating and setting" }, "Advanced view"),
       el("button", { class: "link", onclick: settings }, "Settings"),
-      el("button", { class: "link", onclick: async () => { await api("/v1/session/logout", "POST"); location.reload(); } }, "Sign out")),
+      el("button", { class: "link", onclick: async () => { await api("/v1/session/logout", "POST"); await api("/v1/oidc/logout", "POST").catch(() => {}); location.reload(); } }, "Sign out")),
     el("main", {}, el("div", { id: "banners" }),
       el("div", { class: "grid" },
         el("div", {}, askCard(), el("div", { id: "waiting" }), el("div", { id: "progress" }), el("div", { id: "done" })),
