@@ -62,6 +62,16 @@ def _zone(tz: str | None) -> timezone | ZoneInfo:
         return timezone.utc
 
 
+def _tonight_hour(h: int) -> tuple[int, int]:
+    """An hour said with "tonight" and no am/pm, as (hour, days ahead): "tonight at 9" is 9 PM, and
+    "tonight at 12" is the midnight that ends today. Hours already past noon (21:00) stay as they are."""
+    if 1 <= h <= 11:
+        return h + 12, 0
+    if h in (0, 12):
+        return 0, 1
+    return h, 0
+
+
 def _deadline(text: str, now: datetime, tz: timezone | ZoneInfo) -> tuple[datetime | None, str | None]:
     """The first 'within 2 hours' or 'by Friday 5pm' in the text, as a UTC time, and the words it came from."""
     local = now.astimezone(tz)
@@ -88,8 +98,11 @@ def _deadline(text: str, now: datetime, tz: timezone | ZoneInfo) -> tuple[dateti
                 continue
         else:
             h, mi = END_OF_DAY
-        target = local.replace(hour=h, minute=mi, second=0, microsecond=0)
         d = (day or "").lower()
+        late = 0
+        if d == "tonight" and hour is not None and not ampm:
+            h, late = _tonight_hour(h)
+        target = local.replace(hour=h, minute=mi, second=0, microsecond=0) + timedelta(days=late)
         if d == "tomorrow":
             target += timedelta(days=1)
         elif d == "tonight" and hour is None:
