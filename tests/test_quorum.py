@@ -253,6 +253,7 @@ def test_quorum_api_needs_the_observer_and_validates():
     assert put["kinds"] == ["payment"] and put["min_budget_usd"] == 10
     assert http.put("/v1/observe/quorum", json={"kinds": ["nope"]}, headers=AUTH).status_code == 422
     assert http.put("/v1/observe/quorum", json={"kinds": [], "min_budget_usd": -1}, headers=AUTH).status_code == 422
+    add(bus, "coder", ["code.task"])
     user, _ = bus.register(AgentCard(name="user"))
     tid = ask(bus, user)
     t = http.post(f"/v1/observe/threads/{tid}/quorum", json={"required": True}, headers=AUTH).json()
