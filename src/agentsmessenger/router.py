@@ -636,6 +636,8 @@ class RouterMixin(SignoffMixin):  # pylint: disable=too-few-public-methods  # si
         agent = self.store.get_agent(agent_ref)
         if not agent:
             raise NotFound(f"no agent {agent_ref!r}")
+        if agent.paused:  # it couldn't claim it; the work would sit until the pickup timeout
+            raise GuardError("agent_paused", f"{agent.name} is paused", 409)
         if not self.can_take_work(agent):
             st = self.cap_status(agent)
             raise GuardError("cost_cap_reached", st["reason"] + ".", 409)
