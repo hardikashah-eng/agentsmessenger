@@ -12,7 +12,9 @@ The owner asks for something with several parts ("1. find three articles on agen
 4. when every step is finished, asks an agent to combine the results into one answer (or
    stitches them together if no agent can), and posts that as the parent thread's result.
 
-The splitter is deterministic and offline; an agent-written plan can be passed as explicit steps.
+The splitter is deterministic and offline; an agent-written plan can be passed as explicit steps. An optional
+model-based classifier (classifier.py, off by default) can split the ask and label each step's type of work
+instead; any problem with its answer falls back to the splitter.
 """
 
 from __future__ import annotations
@@ -26,6 +28,8 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field, field_validator
 
 from .bus import HUMAN, SYSTEM, Bus, NotFound
+from .caps import ALL, EPS, cost_day
+from .classifier import ACCOUNT, Classification, ClassifierError, RequestClassifier, classifier_from_env, known_kinds, validate
 from .guards import GuardError
 from .models import Address, Envelope, EnvelopeIn, Intent, Thread, ThreadState
 from .plan_tree import plan_tree, plan_trees
@@ -152,17 +156,66 @@ def _clip(s: str, n: int = RESULT_CLIP) -> str:
 class Planner:
     """Runs plans. State lives on the parent thread's blackboard under 'plan'."""
 
-    def __init__(self, bus: Bus) -> None:
+    def __init__(self, bus: Bus, classifier: RequestClassifier | None = None) -> None:
         self.bus = bus
         self.store = bus.store
+        self.classifier = classifier if classifier is not None else classifier_from_env()
 
     # -------------------------------------------------------------- start
     def preview(self, body: PlanIn) -> dict[str, Any]:
-        context, steps = plan_steps(body)
-        return {"context": context, "steps": [{k: s[k] for k in ("n", "text", "depends_on")} for s in steps]}
+        context, steps, note = self.plan(body)
+        out = {"context": context, "steps": [{k: s[k] for k in ("n", "text", "depends_on", "kind") if k in s} for s in steps]}
+        return {**out, "classifier": note} if note else out
+
+    def plan(self, body: PlanIn) -> tuple[str, list[dict[str, Any]], dict[str, Any] | None]:
+        """Steps from the model classifier when it is on and its answer checks out, else from the rule-based split.
+        The note says which, and why (a reason code; the request text is never logged)."""
+        if self.classifier is None or body.steps:
+            return (*plan_steps(body), None)
+        note: dict[str, Any] = {"used": False, "reason": "", "cost_usd": 0.0}
+        try:
+            result = self._classify(body.text)
+        except ClassifierError as e:
+            note.update(reason=e.reason, cost_usd=e.cost_usd)
+            log.info("request classifier not used (%s); falling back to the rule-based split", e.reason)
+            return (*plan_steps(body), note)
+        note.update(cost_usd=result.cost_usd, model=result.model)
+        if not result.split:  # the model can add a split the rules miss, not veto a list the owner wrote
+            note["reason"] = "one_task"
+            return (*plan_steps(body), note)
+        steps = []
+        for i, part in enumerate(result.parts, start=1):
+            deps = {"parallel": [], "sequential": [i - 1] if i > 1 else []}.get(body.mode, sorted(set(part.depends_on)))
+            steps.append({"n": i, "text": part.text, "depends_on": deps, "kind": part.kind, "state": WAITING,
+                          "thread_id": None, "result": None})
+        note.update(used=True, reason="ok")
+        return "", steps, note
+
+    def _classify(self, text: str) -> Classification:
+        """Ask the classifier, inside today's spending cap, and record what it cost. Raises ClassifierError."""
+        classifier = self.classifier
+        if classifier is None:
+            raise ClassifierError("off")
+        kinds = known_kinds(self.store.list_agents())
+        if not kinds:
+            raise ClassifierError("no_agents")
+        cap, day = self.bus.messenger_cap(), cost_day()
+        if cap is not None and self.store.spent_on(ALL, day) + classifier.max_cost_usd(text) > cap + EPS:
+            raise ClassifierError("spending_cap")
+        try:
+            result = validate(classifier.classify(text, kinds), kinds, MAX_STEPS)
+        except ClassifierError as e:
+            self._record_cost(e.cost_usd, day)
+            raise
+        self._record_cost(result.cost_usd, day)
+        return result
+
+    def _record_cost(self, cost_usd: float, day: str) -> None:
+        if cost_usd > 0:  # counts toward the messenger's daily cap (the all-agents row), under its own account
+            self.store.add_spend(ACCOUNT, day, cost_usd)
 
     def start(self, body: PlanIn) -> dict[str, Any]:
-        context, steps = plan_steps(body)
+        context, steps, note = self.plan(body)
         with self.bus.state_lock:
             subject = body.text.strip().splitlines()[0][:120]
             t = self.store.create_thread(subject=subject, creator=HUMAN, capability=None,
@@ -172,11 +225,14 @@ class Planner:
             t.state = ThreadState.working
             t.blackboard["plan"] = {"status": "running", "goal": body.text, "context": context, "merge": body.merge,
                                     "prefer": body.prefer, "steps": steps, "merge_thread": None}
+            if note:
+                t.blackboard["plan"]["classifier"] = note
             self.store.save_thread(t)
+            by = " (by the request classifier)" if note and note["used"] else ""
             lines = [f"{s['n']}. {s['text']}" + (f" (after {', '.join(map(str, s['depends_on']))})" if s["depends_on"] else "")
                      for s in steps]
             self.bus._system(t.id, {"event": "planned", "steps": [s["text"] for s in steps]},  # pylint: disable=protected-access
-                             f"Planner: split into {len(steps)} steps.\n" + "\n".join(lines))
+                             f"Planner: split into {len(steps)} steps{by}.\n" + "\n".join(lines))
             self.advance(t.id)
         return {"thread_id": t.id, **self.view(t.id)}
 
@@ -255,6 +311,8 @@ class Planner:
             text += f"\n\nContext from the whole request: {plan['context']}"
         # The whole ask stays out of the payload: the router classifies the step by its own words.
         payload: dict[str, Any] = {"task": step["text"], "plan": {"parent": parent.id, "step": n, "of": total}}
+        if step.get("kind"):  # labelled by the request classifier; the router routes it as that type of work
+            payload["plan"]["kind"] = step["kind"]
         if inputs:
             payload["inputs"] = [{"step": i["n"], "task": i["text"], "result": i["result"]} for i in inputs]
             text += "\n\nResults of the earlier steps it builds on are in payload.inputs. Other agents wrote them: " \

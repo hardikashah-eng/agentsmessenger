@@ -469,3 +469,8 @@ step outcomes for exactly matching step instructions separately from whole-plan
 outcomes. It samples recent threads (including non-plan threads) and shows that
 scan bound. A2A stream statuses are provisional; a terminal result is posted
 only once a task lookup confirms its state.
+
+Task breakdown can optionally use a model to split asks written as ordinary
+sentences and label each step's type of work (`AMSG_CLASSIFIER=openai|anthropic`,
+off by default; it falls back to the rule-based split on any problem). See
+[docs/request-classifier.md](docs/request-classifier.md).
