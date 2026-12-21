@@ -504,6 +504,7 @@ async function settings() {
       try { await api("/v1/session/password", "POST", { password: pw.value }); msg.style.color = "var(--ok)"; msg.textContent = "Password changed."; pw.value = ""; }
       catch (e) { msg.style.color = ""; msg.textContent = e.message; } } }, "Change password")), msg,
     await notifySettings(),
+    await capsSetting(),
     el("div", { class: "row end", style: "margin-top:16px" }, el("button", { onclick: closeDialog }, "Close")));
 }
 async function notifySettings() {
@@ -524,6 +525,32 @@ async function notifySettings() {
     el("div", { class: "row" }, el("label", { for: "non", style: "margin:0;font-weight:500" }, on, " Email me"), mail),
     el("div", { class: "row", style: "margin-top:8px" }, el("span", { class: "small muted" }, "Quiet from"), qs, el("span", { class: "small muted" }, "to"), qe),
     el("div", { class: "muted small", style: "margin-top:6px" }, "One message per batch, one reminder if it's still waiting later. Messages are queued on this server until an email sender is set up."),
+    el("div", { class: "row", style: "margin-top:8px" }, save), out);
+}
+async function capsSetting() {
+  let c;
+  try { c = await api("/v1/observe/caps"); } catch (e) { return null; }
+  const out = el("div", { class: "muted small" });
+  const dollars = v => (v === null || v === undefined) ? "" : String(v);
+  const amount = (value, label) => el("input", { type: "number", min: "0", step: "0.01", inputmode: "decimal", placeholder: "No cap",
+    value: dollars(value), "aria-label": label, style: "width:110px" });
+  const parse = box => box.value.trim() === "" ? null : Number(box.value);
+  const all = amount(c.messenger.daily_usd, "Daily cap for all agents");
+  const rows = c.agents.map(a => ({ a, box: amount(a.daily_usd, `Daily cap for ${a.name}`) }));
+  const save = el("button", { class: "small", onclick: async () => {
+    try {
+      await api("/v1/observe/caps", "PUT", { daily_usd: parse(all) });
+      for (const r of rows) await api(`/v1/observe/agents/${encodeURIComponent(r.a.agent)}/caps`, "PUT",
+                                      { daily_usd: parse(r.box), total_usd: r.a.total_usd });
+      c = await api("/v1/observe/caps");
+      out.style.color = "var(--ok)";
+      out.textContent = c.capped.length ? `Saved. Stopped for today: ${c.capped.join(", ")}.` : "Saved.";
+    } catch (e) { out.style.color = "var(--bad)"; out.textContent = e.message; } } }, "Save caps");
+  return el("div", {}, el("label", {}, "Most your agents may spend in a day (USD)"),
+    el("div", { class: "muted small" }, `An agent stops taking work at its cap until midnight (${c.time_zone}). Today so far: $${c.messenger.spent_today_usd.toFixed(2)}.`),
+    el("div", { class: "row", style: "margin-top:6px" }, el("span", { class: "small" }, "All agents together"), all),
+    ...rows.map(r => el("div", { class: "row", style: "margin-top:6px" },
+      el("span", { class: "small" }, `${r.a.name} · $${r.a.spent_today_usd.toFixed(2)} today`), r.box)),
     el("div", { class: "row", style: "margin-top:8px" }, save), out);
 }
 

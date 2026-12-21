@@ -222,17 +222,23 @@ class RouterMixin(SignoffMixin):  # pylint: disable=too-few-public-methods  # si
         ranked = self.rank_workers(self._offers(env.to.capability, kind, {sender_id}), kind,
                                    env.prefer or self.router.strategy, env.budget_usd, explore=mode == "instant")
         if not ranked:
+            capped = self.capped_out_reason(self._offers(env.to.capability, kind, {sender_id}, include_capped=True))
+            if capped:
+                raise GuardError("cost_cap_reached", capped, 402)
             if env.to.capability:
                 raise NotFound(f"no available agent offers capability {env.to.capability!r} within budget")
             raise NotFound(f"no agent can handle this {kind} request; add one with `amsg add`, or address a capability")
         return {"kind": kind, "strategy": env.prefer or self.router.strategy, "mode": mode,
                 "candidates": ranked if mode == "auction" else ranked[:5]}
 
-    def _offers(self, capability: str | None, kind: str, exclude: set[str]) -> list[dict[str, Any]]:
-        """Each eligible agent with its standing price (rate card or cost hint)."""
-        return [{"agent": a, "capability": cap, "exact": exact, "price_usd": self.rate_for(a, cap, kind),
-                 "eta_s": a.eta_hint_s, "tokens_est": a.tokens_hint}
-                for a, cap, exact in self._worker_pairs(capability, kind, exclude)]
+    def _offers(self, capability: str | None, kind: str, exclude: set[str],
+                include_capped: bool = False) -> list[dict[str, Any]]:
+        """Each eligible agent with its standing price (rate card or cost hint). Agents at a cost cap, or whose
+        price is more than they have left under one, are left out."""
+        offers = [{"agent": a, "capability": cap, "exact": exact, "price_usd": self.rate_for(a, cap, kind),
+                   "eta_s": a.eta_hint_s, "tokens_est": a.tokens_hint}
+                  for a, cap, exact in self._worker_pairs(capability, kind, exclude)]
+        return offers if include_capped else [o for o in offers if self.can_take_work(o["agent"], o["price_usd"])]
 
     def apply_route(self, t: Thread, request: Envelope, plan: dict[str, Any]) -> None:
         best = plan["candidates"][0]
@@ -342,7 +348,12 @@ class RouterMixin(SignoffMixin):  # pylint: disable=too-few-public-methods  # si
             return None
         meta = (t.routing.get("messages") or {}).get(str(env.seq))
         if meta and meta.get("for") == reader_id:
-            return {k: v for k, v in meta.items() if k != "for"}
+            out = {k: v for k, v in meta.items() if k != "for"}
+            reader = self.store.get_agent(reader_id)
+            left = self.spend_left(reader) if reader else None
+            if left is not None:
+                out["spend_left_usd"] = left  # a cost cap applies: what the agent may still spend
+            return out
         return None
 
     # --------------------------------------------------------- verification
@@ -369,7 +380,7 @@ class RouterMixin(SignoffMixin):  # pylint: disable=too-few-public-methods  # si
         tried = set(v.get("tried", [])) | (exclude or set())
         pairs = []
         for a in self.store.list_agents():
-            if a.paused or a.id == worker.id or a.id in tried:
+            if a.paused or a.id == worker.id or a.id in tried or not self.can_take_work(a, a.cost_hint_usd):
                 continue
             if worker.owner and a.owner == worker.owner:
                 continue  # an owner's agents don't review each other's work
@@ -613,6 +624,9 @@ class RouterMixin(SignoffMixin):  # pylint: disable=too-few-public-methods  # si
         agent = self.store.get_agent(agent_ref)
         if not agent:
             raise NotFound(f"no agent {agent_ref!r}")
+        if not self.can_take_work(agent):
+            st = self.cap_status(agent)
+            raise GuardError("cost_cap_reached", st["reason"] + ".", 409)
         return self.reroute(t, "the human observer reassigned it", to_agent=agent)  # type: ignore[return-value]
 
 

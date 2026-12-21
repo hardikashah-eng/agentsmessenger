@@ -207,6 +207,8 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
             raise GuardError("agent_paused", "this agent has been paused", 423)
         if price_usd < 0:
             raise GuardError("bad_bid", "price_usd must be 0 or more", 422)
+        if not self.can_take_work(agent, price_usd):
+            raise GuardError("cost_cap_reached", "this bid is more than you have left under your cost cap", 402)
         if t.budget_usd is not None and price_usd > t.budget_usd - t.spent_usd + 1e-9:
             raise GuardError("over_budget", f"the budget for this request is ${t.budget_usd:.2f}", 422)
         if t.deadline and eta_s and utcnow() + timedelta(seconds=eta_s) > t.deadline:

@@ -9,6 +9,7 @@ import functools
 import random
 from typing import Any, Callable, TypeVar
 
+from .caps import CapsMixin
 from .handoff import HandoffMixin
 from .guards import GuardConfig, GuardError, Guards, Forbidden, NotFound, UNTRUSTED_NOTICE, injection_flags
 from .market import MarketConfig, MarketMixin, label
@@ -38,7 +39,7 @@ def _serialized(fn: F) -> F:
     return wrapper  # type: ignore[return-value]
 
 
-class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin):
+class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
     def __init__(self, store: Store | None = None, guard_config: GuardConfig | None = None,
                  signer: ServerSigner | None = None, require_signatures: bool = False,
                  router: RouterConfig | None = None, market: MarketConfig | None = None,
@@ -133,6 +134,7 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin):
 
         if sender is not None:
             self.guards.check_send(sender_id, sender.paused, env, thread)
+            self.check_spend(sender, env.cost_usd)  # hard cost caps: refused, not counted, if it would go over
         elif thread is not None and thread.state in TERMINAL:
             raise GuardError("thread_closed", f"thread is {thread.state.value}")
 
@@ -169,6 +171,7 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin):
             self.apply_route(self._thread(thread.id), stored, plan)
         if sender and env.cost_usd:
             self.store.bump_stats(sender.id, cost_usd=env.cost_usd)
+            self.record_spend(sender, env.cost_usd)
         thread = self._thread(thread.id)
 
         if env.intent == Intent.ask_human:
@@ -224,6 +227,7 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin):
             raise GuardError("agent_paused", "this agent has been paused", 423)
         if t.owner == agent.id:
             return t
+        self.refuse_capped_claim(agent, t)
         if t.state != ThreadState.open or t.owner:
             raise GuardError("already_claimed", f"thread is {t.state.value}" + (f", owned by {t.owner}" if t.owner else ""))
         if t.market.get("status") == "open":

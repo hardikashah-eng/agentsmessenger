@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from .a2a import mount_a2a
 from .handoff import mount_handoffs
+from .caps import mount_caps
 from .costs import mount_costs
 from .home import Home
 from .notify import mount_notifications
@@ -552,6 +553,7 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
         return _page("viewer.html")
 
     mount_costs(app, bus, observer_auth)
+    mount_caps(app, bus, observer_auth, agent_auth)  # hard daily and overall cost caps, per agent and for all agents
     mount_a2a(app, bus)
     app.state.scheduler = mount_schedules(app, bus, observer_auth)
     mount_owner(app, owner)

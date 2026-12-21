@@ -21,6 +21,7 @@ class GuardConfig:
     max_messages_per_thread: int = 200
     max_messages_per_agent_per_minute: int = 60
     default_thread_budget_usd: float | None = 5.0
+    daily_cap_usd: float | None = None  # most all agents together may spend in a day (the owner can change it; see caps.py)
     loop_window: int = 8          # look at the last N messages
     loop_repeat_threshold: int = 3  # same payload seen this many times in the window -> loop
 
