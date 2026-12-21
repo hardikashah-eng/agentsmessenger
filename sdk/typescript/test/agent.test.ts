@@ -1,0 +1,171 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { Agent, HumanDeclined, Result, Verdict } from "../src/agent.ts";
+import { Client } from "../src/client.ts";
+import type { Delivery } from "../src/client.ts";
+import { FakeServer, HttpError, hangUntilAborted } from "./fake-fetch.ts";
+
+const ME = { id: "a_coder", name: "coder", capabilities: ["code.task"], vendor: "openai" };
+
+function server(): FakeServer {
+  let seq = 100;
+  return new FakeServer()
+    .on("GET /v1/me", () => ME)
+    .on("PUT /v1/me", (c) => ({ ...ME, ...(c.body as object) }))
+    .on("POST /v1/threads/t1/claim", () => ({ id: "t1", state: "claimed" }))
+    .on("POST /v1/threads/t1/state", (c) => ({ id: "t1", state: (c.body as { state: string }).state }))
+    .on("POST /v1/messages", (c) => {
+      seq += 1;
+      return { seq, sender: ME.id, sender_kind: "agent", ...(c.body as object) };
+    });
+}
+
+function agentFor(s: FakeServer): Agent {
+  return new Agent(new Client({ baseUrl: "http://amsg.test", token: "tok", fetch: s.fetch }));
+}
+
+function request(route: Delivery["route"], extra: Record<string, unknown> = {}): Delivery {
+  return {
+    envelope: { seq: 7, thread_id: "t1", intent: "request", sender: "a_user", sender_kind: "agent",
+      to: { agent: null, capability: "code.task" }, payload: { task: "add(a, b)" }, ...extra },
+    route,
+    untrusted: true,
+  };
+}
+
+function sent(s: FakeServer): Record<string, unknown>[] {
+  return s.calls.filter((c) => c.path === "/v1/messages").map((c) => c.body as Record<string, unknown>);
+}
+
+test("routed work is claimed, run, answered and closed", async () => {
+  const s = server();
+  const agent = agentFor(s);
+  const seen: unknown[] = [];
+  agent.handles("code.task", (payload, task) => {
+    seen.push(payload, task.capability, task.revision);
+    return new Result({ code: "def add(a, b): return a + b" }, { text: "done", costUsd: 0.01, tokensUsed: 900 });
+  });
+  await agent.dispatch(request({ kind: "work", capability: "code.task" }));
+  assert.deepEqual(seen, [{ task: "add(a, b)" }, "code.task", null]);
+  assert.deepEqual(s.trail(), ["POST /v1/threads/t1/claim", "POST /v1/threads/t1/state", "POST /v1/messages", "POST /v1/threads/t1/state"]);
+  const [result] = sent(s);
+  assert.equal(result?.["intent"], "result");
+  assert.equal(result?.["in_reply_to"], 7);
+  assert.equal(result?.["cost_usd"], 0.01);
+  assert.equal(result?.["tokens_used"], 900);
+  assert.deepEqual(result?.["payload"], { code: "def add(a, b): return a + b" });
+  assert.deepEqual(s.calls.at(-1)?.body, { state: "done", reason: null });
+});
+
+test("a plain object becomes the result payload and a string its text", async () => {
+  for (const [out, payload, text] of [[{ total: 3 }, { total: 3 }, undefined], ["all good", {}, "all good"]] as const) {
+    const s = server();
+    await agentFor(s).handles("code.task", () => out).dispatch(request({ kind: "work", capability: "code.task" }));
+    assert.deepEqual(sent(s)[0]?.["payload"], payload);
+    assert.equal(sent(s)[0]?.["text"], text);
+  }
+});
+
+test("a revision carries the reviewer's feedback", async () => {
+  const s = server();
+  let feedback: unknown;
+  const agent = agentFor(s).handles("code.task", (_p, task) => {
+    feedback = task.revision?.feedback;
+    return {};
+  });
+  await agent.dispatch(request({ kind: "work", capability: "code.task", revision: { round: 1, feedback: "uses - instead of +" } }));
+  assert.equal(feedback, "uses - instead of +");
+});
+
+test("work someone else claimed first is left alone", async () => {
+  const s = server().on("POST /v1/threads/t1/claim", () => {
+    throw new HttpError(409, { message: "already claimed" });
+  });
+  let ran = false;
+  await agentFor(s).handles("code.task", () => {
+    ran = true;
+  }).dispatch(request({ kind: "work", capability: "code.task" }));
+  assert.equal(ran, false);
+  assert.deepEqual(s.trail(), ["POST /v1/threads/t1/claim"]);
+});
+
+test("a handler error is reported and the task fails", async () => {
+  for (const [err, reason] of [[new Error("disk full"), "Error: disk full"], [new HumanDeclined("not today"), "declined by human: not today"]] as const) {
+    const s = server();
+    await agentFor(s).handles("code.task", () => {
+      throw err;
+    }).dispatch(request({ kind: "work", capability: "code.task" }));
+    const [reply] = sent(s);
+    assert.equal(reply?.["intent"], "error");
+    assert.deepEqual(reply?.["payload"], { error: reason });
+    assert.deepEqual(s.calls.at(-1)?.body, { state: "failed", reason });
+  }
+});
+
+test("reviews answer with a verdict and never claim", async () => {
+  const s = server();
+  const agent = agentFor(s).reviews((payload) => new Verdict(String(payload["code"]).includes("+"), "checked"), "code.review");
+  await agent.dispatch(request({ kind: "verification", capability: "code.review" }, { payload: { code: "a - b" } }));
+  assert.deepEqual(s.trail(), ["POST /v1/messages"]);
+  const [verdict] = sent(s);
+  assert.deepEqual(verdict?.["payload"], { verdict: "reject", notes: "checked", issues: [] });
+  assert.equal(verdict?.["text"], "Rejected: checked");
+});
+
+test("reviewers may return a boolean or a verdict object", async () => {
+  const s = server();
+  const agent = agentFor(s).reviews(() => true);
+  await agent.dispatch(request({ kind: "verification", capability: "verify" }));
+  const s2 = server();
+  await agentFor(s2).reviews(() => ({ verdict: "approve", notes: "fine", issues: [] })).dispatch(request({ kind: "verification", capability: "verify" }));
+  assert.equal((sent(s)[0]?.["payload"] as { verdict: string }).verdict, "approve");
+  assert.deepEqual(sent(s2)[0]?.["payload"], { verdict: "approve", notes: "fine", issues: [] });
+});
+
+test("deliveries that aren't this agent's work are ignored", async () => {
+  const s = server();
+  let ran = 0;
+  const agent = agentFor(s).handles("code.task", () => {
+    ran += 1;
+  });
+  await agent.dispatch(request({ kind: "bid_call", capability: "code.task" }));
+  await agent.dispatch(request(null, { to: { agent: "someone-else", capability: null } }));
+  await agent.dispatch(request(null, { in_reply_to: 3 }));
+  await agent.dispatch(request(null, { intent: "inform" }));
+  await agent.dispatch(request({ kind: "work", capability: "code.task" }, { sender: ME.id }));
+  assert.equal(ran, 0);
+  assert.deepEqual(s.trail(), []);
+});
+
+test("direct requests go to the default handler; broadcast capability requests to their handler", async () => {
+  const s = server();
+  const got: string[] = [];
+  const agent = agentFor(s).handles(null, () => {
+    got.push("direct");
+  }).handles("code.task", () => {
+    got.push("capability");
+  });
+  await agent.dispatch(request(null, { to: { agent: "coder", capability: null } }));
+  await agent.dispatch(request(null));
+  assert.deepEqual(got, ["direct", "capability"]);
+});
+
+test("run advertises handled capabilities, serves the inbox and stops cleanly", async () => {
+  let polls = 0;
+  const s = server().on("GET /v1/inbox", (_c, signal) => {
+    polls += 1;
+    return polls === 1 ? [request({ kind: "work", capability: "code.task" })] : hangUntilAborted(signal);
+  });
+  const agent = agentFor(s);
+  agent.handles("code.task", () => ({ ok: true })).reviews(() => true, "code.review");
+  const running = agent.run({ wait: 1 });
+  while (!s.calls.some((c) => c.method === "POST" && c.path === "/v1/messages")) {
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  agent.stop();
+  assert.equal(await running, 7);
+  const put = s.calls.find((c) => c.method === "PUT");
+  assert.deepEqual((put?.body as { capabilities: string[] }).capabilities, ["code.review", "code.task"]);
+  assert.equal(s.calls.find((c) => c.path === "/v1/inbox")?.query.get("wait"), "1");
+});
