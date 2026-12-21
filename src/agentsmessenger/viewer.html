@@ -54,6 +54,11 @@ input,textarea,select{font:inherit;color:var(--ink);background:var(--panel);bord
 textarea{width:100%;min-height:60px}
 label{font-size:12px;color:var(--muted)}
 .sr{position:absolute;left:-9999px}
+/* A plan as a tree: the request, each step (agent, status, what it needs), the combined answer. */
+.pt-steps{list-style:none;margin:6px 0 0 4px;padding:0 0 0 12px;border-left:2px solid var(--line)}
+.pt-steps li{padding:6px 0;overflow-wrap:anywhere}.pt-end{margin:6px 0 0 4px;padding-left:14px;border-left:2px solid transparent}
+.st-done{color:#1E7A46;border-color:#1E7A46}.st-failed,.st-sent_back,.st-waiting_on_owner{color:var(--warn);border-color:var(--warn)}
+.st-working,.st-in_review{color:var(--accent);border-color:var(--accent)}
 </style>
 </head>
 <body>
@@ -146,6 +151,10 @@ async function renderThread(id) {
   if (Object.keys(t.blackboard).length) box.append(el("h2", {}, "Blackboard"), el("pre", {}, JSON.stringify(t.blackboard, null, 2)));
   renderCoordination(t, id, box);
   if (t.blackboard.plan) {
+    const tree = el("div", { class: "box" }, el("h3", {}, "Plan"));
+    box.append(tree);
+    try { renderPlanTree(await api(`/v1/observe/plans/${id}/tree`), tree); }
+    catch (err) { tree.append(el("p", { class: "muted" }, "Plan tree unavailable: " + err.message)); }
     const metrics = el("div", { class: "box" });
     const load = el("button", { onclick: async () => {
       load.disabled = true;
@@ -206,6 +215,35 @@ const HELP = { "#on-time": "finishes within its ETA", "#late": "often finishes a
   "#over-budget": "often costs more than its price", "#expensive": "priced well above others for this work",
   "#budget": "priced well below others for this work",
   "#pads-estimates": "ETAs or token estimates are usually far too generous" };
+// The plan as a tree: steps in order, each with its agent, status, dependencies, cost and last update.
+// Open a step to read its own thread. Collapsing is remembered across refreshes.
+const planClosed = new Set();
+function renderPlanTree(p, box) {
+  const list = el("ol", { class: "pt-steps", id: "plan-steps-" + p.thread_id, role: "list" });
+  list.hidden = planClosed.has(p.thread_id);
+  const toggle = el("button", { type: "button", "aria-expanded": String(!list.hidden), "aria-controls": list.id },
+    (list.hidden ? "Show " : "Hide ") + p.steps.length + " steps");
+  toggle.addEventListener("click", () => {
+    list.hidden = !list.hidden;
+    if (list.hidden) planClosed.add(p.thread_id); else planClosed.delete(p.thread_id);
+    toggle.setAttribute("aria-expanded", String(!list.hidden)); toggle.textContent = (list.hidden ? "Show " : "Hide ") + p.steps.length + " steps";
+  });
+  for (const s of p.steps) {
+    const meta = [s.agent ? "agent " + s.agent : "no agent yet", s.depends_on.length ? "needs step " + s.depends_on.join(", ") : null,
+      s.cost_usd ? "$" + s.cost_usd.toFixed(3) : null, s.updated_at ? "updated " + new Date(s.updated_at).toLocaleString() : null].filter(Boolean);
+    list.append(el("li", {},
+      el("div", { class: "row" }, el("strong", {}, s.n + ". " + s.text), el("span", { class: "badge st-" + s.status }, s.status_label),
+        s.thread_id ? el("button", { type: "button", onclick: () => { selected = s.thread_id; refresh(); } }, "Open step") : null),
+      el("div", { class: "muted" }, s.label + " · " + meta.join(" · ")),
+      s.note ? el("div", { class: "muted" }, s.note) : null));
+  }
+  const a = p.answer;
+  box.append(el("p", {}, el("span", { class: "muted" }, "Request: "), p.request),
+    el("div", { class: "row" }, toggle, el("span", { class: "muted" }, `$${p.cost_usd.toFixed(3)} so far`)), list,
+    el("div", { class: "pt-end" }, el("div", { class: "row" }, el("strong", {}, "Combined answer"), el("span", { class: "badge st-" + a.status }, a.status_label),
+      a.thread_id ? el("button", { type: "button", onclick: () => { selected = a.thread_id; refresh(); } }, "Open merge") : null),
+      el("div", { class: "muted" }, a.label + (a.agent ? " · agent " + a.agent : "")), a.text ? el("pre", {}, a.text) : null));
+}
 function badgeClass(b) { return b.startsWith("#1 ") ? "gold" : GOOD.includes(b) ? "good" : BAD.includes(b) ? "bad" : ""; }
 function badgeHelp(b) { return HELP[b] || "rank for this type of work"; }
 function dur(s) { s = Math.round(s); return s < 120 ? s + "s" : Math.floor(s / 60) + "m" + String(s % 60).padStart(2, "0") + "s"; }
