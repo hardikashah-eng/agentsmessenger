@@ -116,6 +116,10 @@ class RoutePreview(BaseModel):
 
 
 log = logging.getLogger("agentsmessenger")
+# Both SSE streams: 0 means no limit; a negative value is refused (it used to end the stream at once
+# or after one event, and listen(wait<0) then reconnected in a tight loop).
+STREAM_TIMEOUT_DOC = "seconds before the server closes the stream; 0 = keep it open"
+STREAM_MAX_EVENTS_DOC = "close the stream after this many events; 0 = no limit"
 
 
 def _bearer(authorization: str | None) -> str | None:
@@ -266,7 +270,8 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
         return bus.check_in(agent, limit, ack)
 
     @app.get("/v1/stream", include_in_schema=True)
-    async def stream(request: Request, after: int = 0, timeout: float = 0, max_events: int = 0,
+    async def stream(request: Request, after: int = 0, timeout: float = Query(0, ge=0, description=STREAM_TIMEOUT_DOC),
+                     max_events: int = Query(0, ge=0, description=STREAM_MAX_EVENTS_DOC),
                      token: str | None = None, last_event_id: str | None = Header(None)) -> StreamingResponse:
         """Server-Sent Events: each delivery for this agent as `event: delivery`.
         Resume with Last-Event-ID or ?after=. `token` query param is for clients
@@ -405,7 +410,8 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
         return list(bus.store.messages_since(after, limit))
 
     @app.get("/v1/observe/stream")
-    async def obs_stream(request: Request, after: int = 0, timeout: float = 0, max_events: int = 0,
+    async def obs_stream(request: Request, after: int = 0, timeout: float = Query(0, ge=0, description=STREAM_TIMEOUT_DOC),
+                         max_events: int = Query(0, ge=0, description=STREAM_MAX_EVENTS_DOC),
                          token: str | None = None, last_event_id: str | None = Header(None)) -> StreamingResponse:
         """SSE of every envelope on the bus (`event: envelope`)."""
         if not is_observer(_bearer(request.headers.get("authorization")) or token) and not owner.signed_in(request) \
@@ -592,7 +598,8 @@ def _page(name: str) -> HTMLResponse:
 
 async def _sse(request: Request, bus: Bus, cursor: int, fetch: Callable[[int], list[tuple[int, str, str]]],
                timeout: float, max_events: int, heartbeat: float = 15.0) -> AsyncIterator[bytes]:
-    """Generic SSE loop. Only queries the store when the bus has new messages."""
+    """Generic SSE loop. Only queries the store when the bus has new messages.
+    timeout and max_events of 0 (or less) mean no limit."""
     loop = asyncio.get_running_loop()
     if cursor < 0:  # after=-1 means "only what arrives from now on"
         cursor = bus.store.last_seq
@@ -612,10 +619,10 @@ async def _sse(request: Request, bus: Bus, cursor: int, fetch: Callable[[int], l
                 cursor = max(cursor, seq)
                 yield f"id: {seq}\nevent: {event}\ndata: {data}\n\n".encode()
                 sent += 1
-                if max_events and sent >= max_events:
+                if max_events > 0 and sent >= max_events:
                     return
         now = loop.time()
-        if timeout and now - started >= timeout:
+        if timeout > 0 and now - started >= timeout:
             return
         if now - last_beat >= heartbeat:
             last_beat = now
