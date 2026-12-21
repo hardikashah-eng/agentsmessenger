@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from .quorum import QuorumMixin
 from .signoff import SignoffMixin
 from .guards import Forbidden, GuardError, NotFound
 from .models import (AgentRecord, Envelope, EnvelopeIn, Intent, SkillCard, Thread, ThreadState, TERMINAL, estimate_tokens,
@@ -136,7 +137,7 @@ def reliability(stats: dict[str, float]) -> float:
     return (good + 1) / (good + bad + 2)
 
 
-class RouterMixin(SignoffMixin):  # pylint: disable=too-few-public-methods  # sign-off is part of verification
+class RouterMixin(SignoffMixin, QuorumMixin):  # pylint: disable=too-few-public-methods  # sign-off and quorum are part of verification
     store: "Store"
     router: RouterConfig
     market: "MarketConfig"
@@ -394,7 +395,7 @@ class RouterMixin(SignoffMixin):  # pylint: disable=too-few-public-methods  # si
                   "round": v.get("round", 0), "requested_at": utcnow().isoformat(),
                   "history": v.get("history", [])})
         if not ranked:
-            if not self.router.human_fallback:
+            if not self.router.human_fallback and not self.needs_quorum(t):  # high-stakes work is never closed unreviewed
                 v.update({"status": "skipped", "verifier": None})
                 t.state = ThreadState.done
                 self.store.save_thread(t)
@@ -464,6 +465,8 @@ class RouterMixin(SignoffMixin):  # pylint: disable=too-few-public-methods  # si
         who = names.get(verifier_id, verifier_id)
         if verifier_id != HUMAN:
             self.store.bump_stats(verifier_id, reviews=1)
+        if self.quorum_gate(t, verifier_id, verdict, who, notes):  # high-stakes work waits for a second reviewer
+            return self._thread(t.id)
         if self.signoff_gate(t, verifier_id, verdict, who, notes):  # the owner asked to sign off before it closes
             return self._thread(t.id)
         if verdict == "approve":

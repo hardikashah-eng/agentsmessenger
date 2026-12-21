@@ -30,6 +30,7 @@ from .planner import mount_planner
 from .remote_mcp import mount_remote_mcp
 from .bus import HUMAN, Bus, Forbidden, NotFound
 from .quick_add import mount_quick_add
+from .quorum import mount_quorum
 from .guards import GuardError
 from . import onboard, pwa
 from .router import classify, reliability
@@ -526,6 +527,7 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
         return bus.human_verdict(thread_id, body.verdict, body.notes, packet_seq=body.packet_seq, result_seq=body.result_seq)
 
     mount_signoff(app, bus, observer_auth)  # which tasks wait for the owner's sign-off before they close
+    mount_quorum(app, bus, observer_auth)  # which tasks need two independent reviewers to approve
 
     @app.post("/v1/observe/threads/{thread_id}/pause", response_model=Thread, dependencies=[Depends(observer_auth)])
     def obs_pause_thread(thread_id: str, body: PauseBody | None = None) -> Thread:
