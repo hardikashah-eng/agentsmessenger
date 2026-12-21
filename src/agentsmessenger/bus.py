@@ -74,6 +74,7 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
             raise GuardError("bad_key", "public_key must be a base64url raw Ed25519 key", 422)
         if self.require_signatures and not card.public_key:
             raise GuardError("key_required", "this messenger requires every agent to register a public_key", 422)
+        self.check_eta_hint(card)
 
     def authenticate(self, token: str) -> AgentRecord:
         a = self.store.agent_by_token(token)

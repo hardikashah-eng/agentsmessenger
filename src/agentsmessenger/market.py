@@ -38,7 +38,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from .guards import Forbidden, GuardError
-from .models import AgentRecord, Envelope, Intent, Thread, ThreadState, estimate_tokens, utcnow
+from .models import MAX_ETA_S, AgentCard, AgentRecord, Envelope, Intent, Thread, ThreadState, bounded_eta_s, estimate_tokens, utcnow
 
 if TYPE_CHECKING:
     from .store import Store
@@ -285,7 +285,7 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
         self.store.add_participant(t, best["agent"])
         self.store.bump_stats(best["agent"], assigned=1)
         price = f"${best['price_usd']:.3f}" if best["price_usd"] is not None else "no price"
-        eta = f", due {t.routing['due_at'][11:16]} UTC ({int(best['eta_s'])}s)" if best.get("eta_s") else ""
+        eta = f", due {t.routing['due_at'][11:16]} UTC ({int(t.routing['eta_s'])}s)" if t.routing.get("due_at") else ""
         if best.get("tokens_est"):
             eta += f", ~{best['tokens_est']:,} tokens"
         self._system(t.id, {"event": "awarded", "assigned": best["name"], "price_usd": best["price_usd"],
@@ -347,10 +347,17 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
             self.store.update_reputation(reviewer, kind, "reviewer", good=0.25, decay=1.0, tasks=1)
 
     @staticmethod
+    def check_eta_hint(card: AgentCard) -> None:
+        """Refuse an agent card whose ETA hint the bus couldn't plan around (see MAX_ETA_S)."""
+        if card.eta_hint_s is not None and bounded_eta_s(card.eta_hint_s) is None:
+            raise GuardError("bad_eta_hint", f"eta_hint_s must be a number of seconds from 0 to {MAX_ETA_S:.0f} (one year)", 422)
+
+    @staticmethod
     def estimate_fields(offer: dict[str, Any]) -> dict[str, Any]:
-        """What the winner promised, with the wall-clock time it's due."""
+        """What the winner promised, with the wall-clock time it's due. An ETA over MAX_ETA_S (from a card saved
+        before the limit, or a bid) counts as unknown, so the due time can't overflow and strand the request."""
         now = utcnow()
-        eta = offer.get("eta_s")
+        eta = bounded_eta_s(offer.get("eta_s"))
         return {"assigned_at": now.isoformat(), "eta_s": eta, "tokens_est": offer.get("tokens_est"),
                 "due_at": (now + timedelta(seconds=eta)).isoformat() if eta else None}
 
