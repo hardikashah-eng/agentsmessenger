@@ -35,6 +35,7 @@ from . import onboard, pwa
 from .router import classify, reliability
 from .workload import mount_workload
 from .schedules import mount_schedules
+from .principals import mount_principals
 from .signing import generate_keypair
 from .signoff import mount_signoff
 from .models import (
@@ -497,6 +498,7 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
         return home.check(agent)
 
     app.state.workload = mount_workload(app, bus, observer_auth)  # who's doing what, and work worth moving
+    mount_principals(app, bus, observer_auth, agent_auth)  # whom each agent may say its work is for (on_behalf_of)
 
     @app.post("/v1/observe/tasks", dependencies=[Depends(observer_auth)], status_code=201)
     def obs_new_task(body: TaskBody) -> dict[str, Any]:
