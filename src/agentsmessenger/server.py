@@ -18,6 +18,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .a2a import mount_a2a
+from .key_rotation import mount_key_rotation, revocation
 from .handoff import mount_handoffs
 from .caps import mount_caps
 from .costs import mount_costs
@@ -227,7 +228,8 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
         """Public keys for verifying envelopes offline."""
         return {
             "server": {"alg": "Ed25519", "public_key": bus.signer.public_key},
-            "agents": {a.name: a.public_key for a in bus.find_agents() if a.public_key},
+            "agents": {a.name: a.public_key for a in bus.find_agents() if a.public_key and not revocation(bus.store, a.public_key)},
+            "revoked": "/v1/keys/revoked",
             "require_signatures": bus.require_signatures,
         }
 
@@ -542,6 +544,9 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
     @app.post("/v1/observe/agents/{agent_ref}/resume", response_model=AgentRecord, dependencies=[Depends(observer_auth)])
     def obs_resume_agent(agent_ref: str) -> AgentRecord:
         return bus.human_pause_agent(agent_ref, False)
+
+    # A leaked signing key: give the agent a new one, or revoke it, and publish the revocation list.
+    app.state.keys = mount_key_rotation(app, bus, observer_auth, agent_auth)
 
     # ---------------------------------------------------------------- viewer
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)

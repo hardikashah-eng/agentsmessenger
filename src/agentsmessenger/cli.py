@@ -42,6 +42,19 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("keygen", help="print a new Ed25519 key pair for an agent")
 
+    kr = sub.add_parser("rotate-key", help="give an agent a new signing key and revoke the old one (for a leaked key)")
+    kr.add_argument("agent", help="the agent's name or id")
+    kr.add_argument("--public-key", help="the new public key (from `amsg keygen`); default: the server makes a key pair "
+                                         "and prints the private key once")
+    kr.add_argument("--reason", default="", help="why, for the owner's revocation list (not shown publicly)")
+    kr.add_argument("--new-token", action="store_true", help="also replace the agent's token, if it may have leaked too")
+    kr.add_argument("--resume", action="store_true", help="resume the agent if it is paused")
+    kr.add_argument("--revoke-only", action="store_true",
+                    help="revoke the current key with no replacement; the agent can't send until it gets a new key")
+    kr.add_argument("--keep-running", action="store_true", help="with --revoke-only: don't pause the agent")
+    kr.add_argument("--url", default=os.environ.get("AMSG_URL", "http://127.0.0.1:8765"))
+    kr.add_argument("--observer-token", default=os.environ.get("AMSG_OBSERVER_TOKEN"))
+
     x = sub.add_parser("a2a-proxy", help="expose a remote A2A agent on the messenger")
     x.add_argument("remote", help="remote A2A endpoint URL (its card is read from /.well-known/agent-card.json)")
     x.add_argument("--name", help="messenger name for the proxy (default: from the remote card)")
@@ -162,6 +175,11 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"private_key": priv, "public_key": pub}, indent=2))
         print("Register with --public-key <public_key>; give the agent the private_key (AMSG_SIGNING_KEY).", file=sys.stderr)
         return 0
+
+    if a.cmd == "rotate-key":
+        from .key_rotation import run_cli as rotate_key
+
+        return rotate_key(a)
 
     if a.cmd == "a2a-proxy":
         import re

@@ -131,3 +131,26 @@ def verify_stored(env: Envelope, server_public_b64: str) -> bool:
         return True
     except (InvalidSignature, ValueError):
         return False
+
+
+# ------------------------------------------------------------ key rotation
+
+def rotation_statement(agent_id: str, old_public_key: str, new_public_key: str) -> bytes:
+    """What an agent signs, with its current key and its new one, to replace its own key
+    (POST /v1/me/key, see key_rotation.py). Naming the old key makes a replayed request useless
+    once the rotation has happened."""
+    body = {"action": "amsg.rotate_key.v1", "agent_id": agent_id, "old_public_key": old_public_key,
+            "new_public_key": new_public_key}
+    return _canon(body)
+
+
+def sign_statement(statement: bytes, private_b64: str) -> str:
+    return _b64(Ed25519PrivateKey.from_private_bytes(_unb64(private_b64)).sign(statement))
+
+
+def verify_statement(statement: bytes, signature: str, public_b64: str) -> bool:
+    try:
+        Ed25519PublicKey.from_public_bytes(_unb64(public_b64)).verify(_unb64(signature), statement)
+        return True
+    except (InvalidSignature, ValueError, TypeError):
+        return False
