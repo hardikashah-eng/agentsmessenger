@@ -18,6 +18,9 @@ up a bill across many tasks, and the owner knows the most a day can cost.
   reason (a task breakdown step shows it).
 - **Agents can plan.** Work requests the router sends carry `spend_left_usd` when a cap applies, and
   `GET /v1/me/caps` returns an agent's own caps, so an agent can keep its model calls inside the limit.
+- **A warning first.** At 80% of a daily cap the owner gets one decision for the day: raise the cap, hold
+  the agent (no new work), or stop it for today (cap_warnings.py). A hold or stop shows here as `held` or
+  `stopped`, and is honoured by the same checks as a cap.
 
 Caps are set by the owner only: an agent's token can't raise its own cap.
 """
@@ -102,6 +105,7 @@ class CapsMixin:
 
     def set_messenger_cap(self, daily_usd: float | None) -> float | None:
         self.store.set_setting(MESSENGER, json.dumps({"daily_usd": daily_usd}))
+        self.cap_settings_changed(ALL)  # an open 80% warning closes; a hold or stop on all agents ends
         return daily_usd
 
     def agent_caps(self, agent_id: str) -> dict[str, float | None]:
@@ -114,6 +118,7 @@ class CapsMixin:
             self.store.delete_setting(agent_key(agent.id))
         else:
             self.store.set_setting(agent_key(agent.id), json.dumps(body.model_dump()))
+        self.cap_settings_changed(agent.id, now)  # an open 80% warning closes; a hold or stop ends
         st = self.cap_status(agent, now)
         if st["capped"] and st["limited_by"] != "messenger":
             self.release_assigned_work(agent, st["reason"])  # the owner just lowered it below today's spend
@@ -139,6 +144,12 @@ class CapsMixin:
         if m_cap is not None:
             limits.append((m_cap - m_spent, "messenger"))
         left, which = min(limits, key=lambda x: x[0]) if limits else (None, None)
+        # The owner's answer to an 80% warning (cap_warnings.py): stop is the same as reaching the cap now.
+        everyone, this_one = self.cap_override(ALL, now), self.cap_override(agent.id, now)
+        stopped = "stop" in (everyone, this_one)
+        if stopped:
+            left, which = 0.0, "messenger" if everyone == "stop" else "stopped"
+        held = not stopped and "hold" in (everyone, this_one)
         capped = left is not None and left <= EPS
         reason = {
             "daily": f"{agent.name} reached its daily cost cap of {usd(caps['daily_usd'] or 0)}; "
@@ -146,13 +157,22 @@ class CapsMixin:
             "total": f"{agent.name} reached its overall cost cap of {usd(caps['total_usd'] or 0)}; raise its cap to use it again",
             "messenger": f"Your agents reached today's spending cap of {usd(m_cap or 0)}; "
                          "work starts again tomorrow, or raise the cap",
+            "stopped": f"{agent.name} was stopped for today at your request; it takes work again tomorrow, or raise its cap",
         }.get(which or "", "") if capped else ""
+        if stopped and which == "messenger":
+            reason = "You stopped all agents for today; work starts again tomorrow, or raise the cap"
+        elif held and not capped:
+            reason = (f"{agent.name} is on hold at your request: it finishes what it has but takes no new work "
+                      "until you change its caps or the day ends") if this_one == "hold" else \
+                "You put all agents on hold: they finish what they have but take no new work until you change the cap or the day ends"
         return {"agent": agent.id, "name": agent.name, "day": day, "resets_at": resets_at(now).isoformat(),
                 "daily_usd": caps["daily_usd"], "total_usd": caps["total_usd"],
                 "spent_today_usd": round(spent_today, 6), "spent_total_usd": round(spent_total, 6),
                 "messenger_daily_usd": m_cap, "messenger_spent_today_usd": round(m_spent, 6),
                 "left_usd": None if left is None else round(max(left, 0.0), 6), "limited_by": which,
-                "capped": capped, "reason": reason}
+                "capped": capped, "held": held and not capped,
+                "held_by": ("agent" if this_one == "hold" else "messenger") if held and not capped else None,
+                "stopped": stopped, "reason": reason}
 
     def spend_left(self, agent: AgentRecord, now: datetime | None = None) -> float | None:
         """Dollars the agent may still spend before a cap; None when no cap applies."""
@@ -161,8 +181,13 @@ class CapsMixin:
         return self.cap_status(agent, now)["left_usd"]
 
     def can_take_work(self, agent: AgentRecord, price_usd: float | None = None, now: datetime | None = None) -> bool:
-        """False when the agent is at a cap, or its price for this work is more than it has left."""
-        left = self.spend_left(agent, now)
+        """False when the agent is at a cap or on hold, or its price for this work is more than it has left."""
+        if not self._any_caps():
+            return True
+        st = self.cap_status(agent, now)
+        if st["held"]:
+            return False
+        left = st["left_usd"]
         if left is None:
             return True
         if left <= EPS:
@@ -177,6 +202,8 @@ class CapsMixin:
         st = self.cap_status(agent, now)
         if st["left_usd"] is None or cost_usd <= st["left_usd"] + EPS:
             return
+        if st["stopped"]:
+            raise GuardError("cost_cap_reached", f"{st['reason']}. This message costs {usd(cost_usd)}; it was not sent", 402)
         which = st["limited_by"]
         cap = {"daily": st["daily_usd"], "total": st["total_usd"], "messenger": st["messenger_daily_usd"]}[which]
         what = {"daily": f"{agent.name}'s daily cost cap", "total": f"{agent.name}'s overall cost cap",
@@ -195,6 +222,7 @@ class CapsMixin:
         st = self.cap_status(agent, now)
         if st["capped"] and st["limited_by"] != "messenger":
             self.release_assigned_work(agent, st["reason"])
+        self.maybe_warn_caps(agent, now)  # at 80% of a daily cap: one decision for the owner, once a day
 
     def release_assigned_work(self, agent: AgentRecord, reason: str) -> list[str]:
         """Work routed to a capped agent that it hasn't claimed goes to the next agent now, not after the
@@ -214,9 +242,10 @@ class CapsMixin:
         if not self._any_caps():
             return
         st = self.cap_status(agent)
-        if not st["capped"]:
+        if not st["capped"] and not st["held"]:
             return
-        if st["limited_by"] != "messenger" and t.assigned_to == agent.id and t.owner is None \
+        moves = st["held_by"] == "agent" if st["held"] else st["limited_by"] != "messenger"
+        if moves and t.assigned_to == agent.id and t.owner is None \
                 and t.routing.get("request_seq") and self.router.enabled:
             self.reroute(t, st["reason"])
         raise GuardError("cost_cap_reached", st["reason"] + ".", 402)
@@ -229,10 +258,17 @@ class CapsMixin:
         if len(blocked) < len(offers):
             return None
         m_cap = self.messenger_cap()
+        everyone = self.cap_override(ALL)
+        if everyone == "stop":
+            return "You stopped all agents for today. Raise the cap, or this can run tomorrow."
         if m_cap is not None and self.store.spent_on(ALL, cost_day()) >= m_cap - EPS:
             return f"Your agents reached today's spending cap of {usd(m_cap)}. Raise it, or this can run tomorrow."
+        if everyone == "hold":
+            return "You put all agents on hold. Change the cap to let them work again, or this can run tomorrow."
         names = ", ".join(sorted(o["agent"].name for o in blocked)[:5])
-        return f"Every agent that can do this has reached a cost cap ({names}). Raise a cap, or this can run tomorrow."
+        held = any(self.cap_status(o["agent"])["held"] for o in blocked)
+        return (f"Every agent that can do this has reached a cost cap{' or is on hold' if held else ''} ({names}). "
+                "Raise a cap, or this can run tomorrow.")
 
     # ------------------------------------------------------------- overview
     def caps_overview(self, now: datetime | None = None) -> dict[str, Any]:
@@ -243,8 +279,10 @@ class CapsMixin:
         return {"day": day, "time_zone": str(cap_zone()), "resets_at": resets_at(now).isoformat(),
                 "messenger": {"daily_usd": m_cap, "spent_today_usd": round(m_spent, 6),
                               "left_usd": None if m_cap is None else round(max(m_cap - m_spent, 0.0), 6),
-                              "capped": m_cap is not None and m_spent >= m_cap - EPS},
-                "agents": agents, "capped": [a["name"] for a in agents if a["capped"]]}
+                              "capped": m_cap is not None and m_spent >= m_cap - EPS or self.cap_override(ALL, now) == "stop",
+                              "held": self.cap_override(ALL, now) == "hold"},
+                "agents": agents, "capped": [a["name"] for a in agents if a["capped"]],
+                "held": [a["name"] for a in agents if a["held"]], "warnings": self.cap_warnings_today(now)}
 
 
 def mount_caps(app: FastAPI, bus: "Bus", observer_auth: Any, agent_auth: Any) -> None:
