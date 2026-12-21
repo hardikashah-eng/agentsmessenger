@@ -522,28 +522,42 @@ class Store:
         thread it participates in. Its own messages are excluded."""
         caps = self.capabilities_of(agent_id)
         cap_clause = f" OR m.to_capability IN ({','.join('?' * len(caps))})" if caps else ""
-        rows = self._db.execute(
-            f"""
+        sql = f"""
             SELECT m.seq, m.data FROM messages m
             WHERE m.sender != ?
               AND (m.to_agent = ?{cap_clause}
                    OR m.thread_id IN (SELECT thread_id FROM participants WHERE agent_id = ?))
               AND m.seq > ?
             ORDER BY m.seq LIMIT ?
-            """,
-            [agent_id, agent_id, *caps, agent_id, after, limit],
-        ).fetchall()
-        out = []
-        for r in rows:
-            env = self._env(r)
-            # Capability broadcasts stop going to others once someone else owns the thread.
-            if env.to.capability and env.to.agent is None:
-                t = self.get_thread(env.thread_id)
-                taken_by = t.owner or t.assigned_to if t else None
-                if t and taken_by and taken_by != agent_id and agent_id not in t.participants:
+            """
+        # Broadcasts someone else took are dropped below, after the LIMIT. Keep reading
+        # pages until `limit` messages are kept or the rows run out: one page of taken
+        # broadcasts must not read as "nothing new", or every cursor (inbox polling,
+        # check-in, SSE) stops in front of it and never sees what comes after.
+        page = max(limit, 200)
+        taken: dict[str, bool] = {}
+        out: list[Envelope] = []
+        while len(out) < limit:
+            rows = self._db.execute(sql, [agent_id, agent_id, *caps, agent_id, after, page]).fetchall()
+            for r in rows:
+                env = self._env(r)
+                if env.to.capability and env.to.agent is None and self._taken_by_other(env.thread_id, agent_id, taken):
                     continue
-            out.append(env)
+                out.append(env)
+                if len(out) >= limit:
+                    break
+            if len(rows) < page:
+                break
+            after = rows[-1][0]
         return out
+
+    def _taken_by_other(self, thread_id: str, agent_id: str, cache: dict[str, bool]) -> bool:
+        """Capability broadcasts stop going to others once someone else owns the thread."""
+        if thread_id not in cache:
+            t = self.get_thread(thread_id)
+            taken_by = t.owner or t.assigned_to if t else None
+            cache[thread_id] = bool(t and taken_by and taken_by != agent_id and agent_id not in t.participants)
+        return cache[thread_id]
 
     def messages_since(self, after: int, limit: int = 200) -> Iterable[Envelope]:
         rows = self._db.execute("SELECT seq, data FROM messages WHERE seq>? ORDER BY seq LIMIT ?", (after, limit)).fetchall()
