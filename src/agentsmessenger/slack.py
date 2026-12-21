@@ -389,7 +389,7 @@ class SlackCards:
         """Post a card for each new decision, close cards decided elsewhere, and retry failed updates."""
         if not self.enabled:
             return {"reason": "off", "missing": self.config.missing()}
-        if not self._run_lock.acquire(blocking=False):
+        if not self._run_lock.acquire(blocking=False):  # pylint: disable=consider-using-with  # non-blocking; released below
             return {"reason": "busy"}
         try:
             return self._run(now or self.clock())
