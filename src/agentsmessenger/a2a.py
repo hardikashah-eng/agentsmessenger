@@ -55,6 +55,9 @@ FINAL_A2A = {"completed", "failed", "canceled", "rejected"}
 # JSON-RPC / A2A error codes
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS = -32700, -32600, -32601, -32602
 TASK_NOT_FOUND, TASK_NOT_CANCELABLE = -32001, -32002
+SERVER_ERROR = -32000
+# Guard refusals that A2A 0.3.0 (section 8.2) gives their own error code; every other one is a server error.
+GUARD_RPC_CODES = {"not_cancelable": TASK_NOT_CANCELABLE}
 
 
 # ----------------------------------------------------------------- mapping
@@ -194,7 +197,7 @@ def mount_a2a(app: FastAPI, bus: Bus) -> None:
         except Forbidden as e:
             return _err(rid, -32000, str(e))
         except GuardError as e:
-            return _err(rid, -32000, e.message, {"code": e.code})
+            return _err(rid, guard_error_code(e), e.message, {"code": e.code})
         except (KeyError, TypeError, ValueError) as e:
             return _err(rid, INVALID_PARAMS, f"invalid params: {e}")
         return JSONResponse({"jsonrpc": "2.0", "id": rid, "result": result})
@@ -205,6 +208,11 @@ def _err(rid: Any, code: int, message: str, data: Any = None) -> JSONResponse:
     if data is not None:
         err["data"] = data
     return JSONResponse({"jsonrpc": "2.0", "id": rid, "error": err})
+
+
+def guard_error_code(e: GuardError) -> int:
+    """The JSON-RPC error code for a guard refusal: -32002 for a task that can't be canceled."""
+    return GUARD_RPC_CODES.get(e.code, SERVER_ERROR)
 
 
 async def _message_send(bus: Bus, caller: AgentRecord, target: AgentRecord, params: dict[str, Any]) -> dict[str, Any]:
