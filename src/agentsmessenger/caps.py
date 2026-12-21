@@ -33,12 +33,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
-from .guards import GuardError
+from .guards import GuardError, Guards
 from .models import AgentRecord, Thread, ThreadState, utcnow
 
 if TYPE_CHECKING:
     from .bus import Bus
-    from .guards import Guards
     from .router import RouterConfig
     from .store import Store
 
@@ -91,7 +90,7 @@ class CapsMixin:
     """Mixed into Bus (uses its store, guards, router and reroute)."""
 
     store: "Store"
-    guards: "Guards"
+    guards: Guards
     router: "RouterConfig"
 
     # ------------------------------------------------------------- settings
