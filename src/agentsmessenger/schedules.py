@@ -112,9 +112,13 @@ def parse_cron(expr: str) -> Rule:
 
 
 def _check_interval(rule: Rule) -> None:
-    mins = sorted(rule.minutes)
-    gaps = [b - a for a, b in zip(mins, mins[1:])] + [60 - mins[-1] + mins[0]]
-    if len(rule.hours) == 24 and min(gaps) < MIN_INTERVAL_MIN:
+    """Refuse a rule whose runs on one day, or across midnight, come closer than MIN_INTERVAL_MIN.
+
+    Looks at every hour the rule runs in, not just rules that run all 24 hours: "* 9-17 * * 1-5"
+    runs every minute through the working day, and 8:00 and 8:01 are a minute apart."""
+    slots = sorted({h * 60 + m for h in rule.hours for m in rule.minutes})
+    gaps = [b - a for a, b in zip(slots, slots[1:])] + [24 * 60 - slots[-1] + slots[0]]
+    if min(gaps) < MIN_INTERVAL_MIN:
         raise ScheduleError(f"That runs too often. Schedules can run at most every {MIN_INTERVAL_MIN} minutes.")
 
 
@@ -155,8 +159,13 @@ def parse_when(when: str) -> Rule:
         raise ScheduleError("Say when it should run, for example 'every weekday at 8am'.")
     if re.fullmatch(r"[\d*,/\-]+( [\d*,/\-]+){4}", raw):
         return parse_cron(raw)
-    text = re.sub(r"^(run |repeat )?", "", raw)
+    rule = _parse_words(re.sub(r"^(run |repeat )?", "", raw))
+    _check_interval(rule)
+    return rule
 
+
+def _parse_words(text: str) -> Rule:
+    """Plain words (already lower-cased, without a leading 'run'/'repeat') to a Rule."""
     m = re.fullmatch(r"every (\d+ )?(minutes?|mins?)", text)
     if m:
         n = int(m[1] or 1)
