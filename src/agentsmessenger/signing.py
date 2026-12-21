@@ -122,6 +122,18 @@ class ServerSigner:
     def sign(self, env: Envelope) -> str:
         return _b64(self._key.sign(stored_bytes(env)))
 
+    def sign_bytes(self, data: bytes) -> str:
+        """Sign other server statements, such as an A2A push notification's JWT, with the same key."""
+        return _b64(self._key.sign(data))
+
+
+def verify_bytes(data: bytes, signature: str, public_b64: str) -> bool:
+    try:
+        Ed25519PublicKey.from_public_bytes(_unb64(public_b64)).verify(_unb64(signature), data)
+        return True
+    except (InvalidSignature, ValueError):
+        return False
+
 
 def verify_stored(env: Envelope, server_public_b64: str) -> bool:
     if not env.server_sig:

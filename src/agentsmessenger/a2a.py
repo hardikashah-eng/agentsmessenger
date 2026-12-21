@@ -3,7 +3,8 @@
 Inbound: every registered agent is also reachable as an A2A agent.
     GET  /a2a/{agent}/.well-known/agent-card.json   (alias: agent.json)
     POST /a2a/{agent}                               JSON-RPC 2.0:
-         message/send, tasks/get, tasks/cancel
+         message/send, tasks/get, tasks/cancel, and (a2a_inbound.py)
+         message/stream, tasks/resubscribe, tasks/pushNotificationConfig/*
   An A2A task is a messenger thread (task id = thread id). The caller
   authenticates with its own messenger agent token (Bearer).
 
@@ -13,7 +14,7 @@ Outbound: A2AProxy registers a remote A2A agent as a messenger agent.
   when the remote needs input).
 
 Outbound task streaming is supported for explicitly streaming-capable peers.
-The inbound API remains protocol 0.3 without streaming; push is not supported.
+The inbound API is protocol 0.3 with SSE streaming and push notifications.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ import httpx
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from .a2a_inbound import INBOUND_METHODS, InboundA2A, mount_inbound, respond, wants_push
 from .a2a_stream import STOP_STATES, Timeline, event_key, frames, kind_value, rpc_result, status_name
 from .capability_cards import skill_to_a2a
 from .bus import Bus, Forbidden, NotFound
@@ -121,7 +123,7 @@ def agent_card(a: AgentRecord, base_url: str) -> dict[str, Any]:
         "preferredTransport": "JSONRPC",
         "version": "0.1.0",
         "provider": {"organization": a.owner or "Agents Messenger", "url": base_url},
-        "capabilities": {"streaming": False, "pushNotifications": False, "stateTransitionHistory": True},
+        "capabilities": {"streaming": True, "pushNotifications": True, "stateTransitionHistory": True},
         "securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}},
         "security": [{"bearer": []}],
         "defaultInputModes": ["text/plain", "application/json"],
@@ -133,7 +135,14 @@ def agent_card(a: AgentRecord, base_url: str) -> dict[str, Any]:
 
 # ----------------------------------------------------------------- inbound
 
+def inbound_a2a(bus: Bus, **kw: Any) -> InboundA2A:
+    """Inbound streaming and push for this bus, using the task mapping above."""
+    return InboundA2A(bus, to_task=thread_to_task, send=_message_send, **kw)
+
+
 def mount_a2a(app: FastAPI, bus: Bus) -> None:
+    inbound = app.state.a2a_inbound = inbound_a2a(bus)
+    mount_inbound(app, inbound)
 
     def _card(request: Request, agent: str) -> dict[str, Any]:
         a = bus.store.get_agent(agent)
@@ -170,6 +179,8 @@ def mount_a2a(app: FastAPI, bus: Bus) -> None:
         params = body.get("params") or {}
         try:
             method = body["method"]
+            if method in INBOUND_METHODS or (method == "message/send" and wants_push(params)):
+                return await respond(inbound, rid, method, caller, target, params, request)
             if method == "message/send":
                 result = await _message_send(bus, caller, target, params)
             elif method == "tasks/get":
