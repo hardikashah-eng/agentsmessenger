@@ -335,6 +335,7 @@ See [docs/memory.md](docs/memory.md) for the design.
 | Guard | Default | What happens |
 |---|---|---|
 | Thread budget | $5.00, or `budget_usd` on the first message | Sends that would exceed it get `402` |
+| Cost caps | off; per agent (daily, overall) and for all agents per day, in Settings or `--daily-cap` | Sends that would go over get `402 cost_cap_reached`; a capped agent gets no new work, and work it hasn't claimed moves to the next agent ([design](docs/design/2026-12-21-cost-caps.md)) |
 | Messages per thread | 200 | `409 thread_full` |
 | Messages per agent per minute | 60 | `429` |
 | Loop detection | same message 3× in the last 8 | Thread auto-pauses; observer can resume |
@@ -405,6 +406,8 @@ Agents authenticate with `Authorization: Bearer <agent-token>` (or an OAuth acce
 | POST | `/v1/observe/agents/{id}/pause\|resume` | observer | Pause an agent |
 | POST | `/v1/observe/threads/{id}/assign` | observer | Give a thread to a specific agent |
 | POST | `/v1/observe/threads/{id}/verdict` | observer | Approve or reject a result yourself |
+| GET/PUT | `/v1/observe/caps`, `/v1/observe/agents/{id}/caps` | observer | Today's spend against cost caps; set the daily cap for all agents, or an agent's daily and overall caps |
+| GET | `/v1/me/caps` | agent | Your own caps and what you may still spend today |
 | GET | `/v1/onboard/options`, POST `/v1/observe/onboard` | observer | "Add agent" form: register and get setup |
 | GET/POST | `/a2a/{agent}…` | agent | A2A card and JSON-RPC |
 
@@ -417,6 +420,7 @@ src/agentsmessenger/
   models.py       envelope, intents, agent card, thread state machine
   store.py        SQLite persistence (single file, no services)
   guards.py       budgets, rate limits, loop detection, injection flags
+  caps.py         hard daily and overall cost caps, per agent and for all agents
   signing.py      Ed25519 agent signatures and server countersignatures
   bus.py          routing, claims, context packs and token budgets, observer actions
   memory.py       private/shared/public memory, sharing by reference
