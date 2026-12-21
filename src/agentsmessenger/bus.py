@@ -154,6 +154,8 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
                                    verified=verified, signer=self.signer,
                                    to_agent_id=to_agent.id if to_agent else
                                    plan["candidates"][0]["agent"] if plan and plan["mode"] == "instant" else None)
+        if sender is not None:
+            self.guards.record_send(sender_id)  # only accepted sends count toward the per-minute quota
 
         thread = self._thread(thread.id)
         thread.message_count += 1
