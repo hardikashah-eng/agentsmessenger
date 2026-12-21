@@ -365,8 +365,13 @@ class A2AProxy:
 
     def handle(self, delivery: dict[str, Any]) -> None:
         e = delivery["envelope"]
-        if e["intent"] != "request" or e["sender_kind"] == "system":
+        route = delivery.get("route") or {}
+        # The router's own copy of a request is work too when it is routed to this agent: a result sent back to be
+        # fixed, or work passed on from another agent. Other system requests (reviews, calls for bids) are not.
+        if e["intent"] != "request" or (e["sender_kind"] == "system" and route.get("kind") != "work"):
             return
+        if route.get("revision"):  # the reviewer's feedback goes to the remote agent with the request
+            e = {**e, "payload": {**(e.get("payload") or {}), "revision": route["revision"]}}
         tid = e["thread_id"]
         thread = self.messenger.thread(tid)
         own_id = self.messenger.me()["id"]
