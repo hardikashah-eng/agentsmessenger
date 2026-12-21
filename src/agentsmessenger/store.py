@@ -172,6 +172,11 @@ def _dt(v: str | None) -> datetime | None:
     return datetime.fromisoformat(v) if v else None
 
 
+def _like_contains(text: str) -> str:
+    """A LIKE pattern matching `text` anywhere, literally: % and _ in it are not wildcards (use with ESCAPE '\\')."""
+    return "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
 class _Result:
     def __init__(self, rows: list[Any], lastrowid: int | None) -> None:
         self._rows, self.lastrowid = rows, lastrowid
@@ -614,8 +619,9 @@ class Store:
         else:
             where.append("m.deleted = 0")
         if q:
-            where.append("(m.key LIKE ? OR json_extract(m.data, '$.summary') LIKE ?)")
-            params += [f"%{q}%", f"%{q}%"]
+            # A literal substring search: escape % and _ so "50%" or "user_id" match only themselves.
+            where.append("(m.key LIKE ? ESCAPE '\\' OR json_extract(m.data, '$.summary') LIKE ? ESCAPE '\\')")
+            params += [_like_contains(q)] * 2
         if tag:
             where.append("EXISTS (SELECT 1 FROM json_each(json_extract(m.data, '$.tags')) WHERE value = ?)")
             params.append(tag)
