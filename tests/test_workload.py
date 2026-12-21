@@ -4,11 +4,16 @@ from datetime import timedelta
 
 from fastapi.testclient import TestClient
 
+import pytest
+
 from agentsmessenger import Bus, Client, Store
+from agentsmessenger.caps import AgentCapsIn
+from agentsmessenger.guards import GuardError
 from agentsmessenger.market import MarketConfig
-from agentsmessenger.models import utcnow
+from agentsmessenger.models import Address, AgentCard, EnvelopeIn, Intent, utcnow
 from agentsmessenger.router import RouterConfig
 from agentsmessenger.server import create_app
+from agentsmessenger.workload import Workload
 
 OBS = "obs_test"
 AUTH = {"Authorization": f"Bearer {OBS}"}
@@ -124,3 +129,30 @@ def test_paused_agent_is_listed_last_and_not_suggested():
     by, sugg = rows(app, utcnow() + timedelta(seconds=120))
     assert by["b-coder"]["status"] == "Paused" and list(by)[-1] == "b-coder"
     assert not sugg  # the only other coder is paused
+
+
+def test_an_agent_at_its_cost_cap_is_not_suggested():
+    """Move uses assign, which refuses an agent at a cost cap: the view must not suggest one."""
+    bus = Bus(Store(), router=RouterConfig(claim_timeout_s=90), market=MarketConfig(explore_rate=0))
+    user, _ = bus.register(AgentCard(name="user"))
+    stuck, _ = bus.register(AgentCard(name="a-coder", capabilities=["code.task"], cost_hint_usd=0.01))
+    capped, _ = bus.register(AgentCard(name="b-coder", capabilities=["code.task"], cost_hint_usd=0.02))
+    pricey, _ = bus.register(AgentCard(name="c-coder", capabilities=["code.task"], cost_hint_usd=0.50))
+    for a in (user, stuck, capped, pricey):
+        bus.store.touch(a.id)
+    tid = bus.send(user, EnvelopeIn(intent=Intent.request, to=Address(capability="code.task"), payload={"task": "x"})).thread_id
+    assert bus.get_thread(tid).assigned_to == stuck.id
+    bus.set_agent_caps(capped, AgentCapsIn(daily_usd=0.0))  # at its cap
+    bus.set_agent_caps(pricey, AgentCapsIn(daily_usd=0.10))  # its usual price is more than it has left
+    later = utcnow() + timedelta(seconds=120)
+    out = Workload(bus).summary(later)
+    assert {r["name"]: r["status"] for r in out["agents"]}["a-coder"] == "Stuck"
+    assert not out["suggestions"]
+    with pytest.raises(GuardError) as e:  # what pressing Move on b-coder would have done
+        bus.assign(tid, "b-coder")
+    assert e.value.code == "cost_cap_reached"
+
+    bus.set_agent_caps(capped, AgentCapsIn(daily_usd=1.0))  # raised: suggested again, and Move works
+    sugg = Workload(bus).summary(later)["suggestions"]
+    assert [(s["thread_id"], s["to"]) for s in sugg] == [(tid, "b-coder")]
+    assert bus.assign(tid, "b-coder").assigned_to == capped.id

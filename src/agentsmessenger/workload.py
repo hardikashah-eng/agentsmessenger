@@ -10,7 +10,8 @@ which has work sitting untouched. The home page listed agents (connected or not)
 - a status in plain words: Paused, Idle, Busy, Overloaded, or Stuck (work waiting longer than the
   agent's pickup window, or waiting for an agent that has never connected);
 - suggestions: move a task that is waiting on a stuck or overloaded agent to one that can do the
-  same type of work and is online with room. The owner presses Move; nothing moves by itself.
+  same type of work, is online with room and is under its cost caps (Move refuses a capped agent).
+  The owner presses Move; nothing moves by itself.
 """
 
 from __future__ import annotations
@@ -92,7 +93,7 @@ class Workload:
             out.append(r)
         order = {"Stuck": 0, "Overloaded": 1, "Busy": 2, "Idle": 3, "Paused": 4}
         out.sort(key=lambda r: (order.get(r["status"], 9), -r["open"], r["name"]))
-        suggestions = self._suggest(out, by_id)
+        suggestions = self._suggest(out, by_id, now)
         for r in out:
             for w in r["waiting"]:
                 w.pop("_since", None)
@@ -145,8 +146,9 @@ class Workload:
             parts.append(f"usually {r['usually']}")
         return " · ".join(parts) or "Nothing on its plate"
 
-    def _suggest(self, rows: list[dict[str, Any]], by_id: dict[str, AgentRecord]) -> list[dict[str, Any]]:
+    def _suggest(self, rows: list[dict[str, Any]], by_id: dict[str, AgentRecord], now: datetime) -> list[dict[str, Any]]:
         load = {r["id"]: r["open"] for r in rows}
+        able: dict[str, bool] = {}  # under its cost caps, at its usual price; Move (assign) refuses a capped agent
         out: list[dict[str, Any]] = []
         for r in rows:
             if r["status"] not in ("Stuck", "Overloaded"):
@@ -163,6 +165,10 @@ class Workload:
                     if a.id == r["id"] or a.paused or not cand["online"] or a.id == t.creator or a.id in tried:
                         continue
                     if load[a.id] >= BUSY_AT + 1:
+                        continue
+                    if a.id not in able:
+                        able[a.id] = self.bus.can_take_work(a, a.cost_hint_usd, now)
+                    if not able[a.id]:
                         continue
                     can = (t.capability in a.capabilities) if t.capability else False
                     if not can and _matching_cap(a, t.kind or "general"):
