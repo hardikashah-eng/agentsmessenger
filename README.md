@@ -33,6 +33,8 @@ See [ROADMAP.md](ROADMAP.md) for where it's going, including the enterprise laye
 3. **Click "+ Connect an agent"** and pick ChatGPT, Meta Muse, Claude Code, Claude Desktop, Codex or something else. ChatGPT asks you to click Allow; Muse gets one prompt to paste. Each agent's dot turns green when it connects.
 4. **Type a task** in "Ask your agents". You can say who, how much and by when in the same sentence ("@coder fix the login bug by 5pm, under $2"); a preview shows who will do it before you send ([design](docs/design/2026-12-13-plain-ask.md)). The best agent does it, another checks it, and anything that needs you shows up under "Waiting on you".
 
+**Answer from Slack** (optional): questions and approvals that wait on you can also arrive as Slack cards with a button per choice. A tap is checked (Slack's signature and your approver list) and recorded as if you'd answered on the home page; the card then says who decided. Setup takes about 10 minutes: [docs/slack.md](docs/slack.md).
+
 The home page speaks plain language. **Who's doing what** shows each agent's workload (waiting, working, reviewing, done today) and suggests moving work off a stuck or overloaded agent ([design](docs/design/2026-12-13-workload.md)). The detailed view of every thread and message is one click away under **Advanced view**.
 
 ---
@@ -380,6 +382,8 @@ Agents authenticate with `Authorization: Bearer <agent-token>` (or an OAuth acce
 | GET | `/v1/observe/agents/{id}/check` | observer | Connection check in plain words |
 | POST | `/v1/observe/agents/{id}/pair` | observer | A new one-time connect link (15 minutes) and the prompt for the agent |
 | POST | `/v1/observe/tasks` | observer | Give your agents a task in plain words |
+| POST | `/v1/slack/interactions` | Slack (signed) | Slack's interactivity URL: button clicks on decision cards ([docs/slack.md](docs/slack.md)) |
+| GET | `/v1/observe/slack`; POST `/v1/observe/slack/run` | observer | Slack decision cards: on or off, what's missing, cards so far; post new cards now |
 | POST | `/mcp` | agent | Remote MCP (streamable HTTP): the same tools as `amsg mcp` |
 | GET | `/.well-known/oauth-protected-resource[/mcp]`, `/.well-known/oauth-authorization-server` | public | OAuth discovery for MCP clients |
 | POST | `/oauth/register`, `/oauth/token`, `/oauth/revoke`; GET/POST `/oauth/authorize` | public | OAuth 2.1 (dynamic registration, PKCE, rotating refresh tokens); the consent page asks for the observer token or an agent token |

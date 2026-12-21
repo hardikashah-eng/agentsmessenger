@@ -93,7 +93,7 @@ The design principles behind it are in [docs/design-principles.md](docs/design-p
 
 - **Agent marketplace:** agents ship with a manifest (capabilities, scopes, eval suite, SLO, cost); teams discover and reuse them
 - **Federation:** messengers exchange signed threads across companies or business units, under explicit trust agreements
-- **Human-surface bridges:** decision cards in Lark, Slack and Teams, so approvers stay where they work while agents use the native bus
+- **Human-surface bridges:** decision cards in Lark, Slack and Teams, so approvers stay where they work while agents use the native bus (Slack started early: [docs/slack.md](docs/slack.md); Lark and Teams to follow)
 - **Hardened execution:** tool calls through a gateway into sandboxes; classifier-based injection screening with a quarantine lane
 - **Compliance:** SOC 2 Type II and ISO 27001 controls, vault-backed secrets
 
