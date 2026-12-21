@@ -27,6 +27,7 @@ from .oauth import mount_oauth, public_url
 from .owner import Owner, mount_owner
 from .plain_ask import mount_plain_ask
 from .planner import mount_planner
+from .oidc import mount_oidc
 from .remote_mcp import mount_remote_mcp
 from .bus import HUMAN, Bus, Forbidden, NotFound
 from .quick_add import mount_quick_add
@@ -155,6 +156,7 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
     app.state.bus = bus
     app.state.observer_token = observer_token
     app.state.owner = owner
+    members = app.state.members = mount_oidc(app, owner)  # company sign-in: viewer, approver, admin (off unless configured)
 
     # ---------------------------------------------------------------- errors
     @app.exception_handler(GuardError)
@@ -184,12 +186,13 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
 
     def observer_auth(request: Request, authorization: str | None = Header(None)) -> None:
         # The observer token, or the owner's sign-in cookie (see owner.py for the CSRF rule).
-        if not is_observer(_bearer(authorization)) and not (authorization is None and owner.is_owner_request(request)):
+        # Or a teammate's company sign-in (oidc.py), when their role allows this request.
+        if not is_observer(_bearer(authorization)) and not (authorization is None and (owner.is_owner_request(request) or members.allows(request))):
             raise HTTPException(401, "observer token required")
 
     def any_auth(request: Request, authorization: str | None = Header(None)) -> AgentRecord | None:
         tok = _bearer(authorization)
-        if is_observer(tok) or (tok is None and owner.is_owner_request(request)):
+        if is_observer(tok) or (tok is None and (owner.is_owner_request(request) or members.allows(request))):
             return None
         if not tok:
             raise HTTPException(401, "bearer token required")
@@ -395,7 +398,8 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
     async def obs_stream(request: Request, after: int = 0, timeout: float = 0, max_events: int = 0,
                          token: str | None = None, last_event_id: str | None = Header(None)) -> StreamingResponse:
         """SSE of every envelope on the bus (`event: envelope`)."""
-        if not is_observer(_bearer(request.headers.get("authorization")) or token) and not owner.signed_in(request):
+        if not is_observer(_bearer(request.headers.get("authorization")) or token) and not owner.signed_in(request) \
+                and not members.allows(request):
             raise HTTPException(401, "observer token required")
         start = int(last_event_id) if last_event_id and last_event_id.isdigit() else after
 
