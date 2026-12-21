@@ -16,7 +16,7 @@ from .market import MarketConfig, MarketMixin, label
 from .memory import MemoryMixin
 from .models import (
     Address, AgentCard, AgentRecord, ContextPack, Delivery, Envelope, EnvelopeIn, Intent,
-    Thread, ThreadState, TRANSITIONS, TERMINAL, estimate_tokens,
+    Thread, ThreadState, TRANSITIONS, TERMINAL, estimate_tokens, utcnow,
 )
 from .router import HUMAN, SYSTEM, RouterConfig, RouterMixin
 from .signing import ServerSigner, valid_public_key, verify
@@ -174,12 +174,16 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
             self.record_spend(sender, env.cost_usd)
         thread = self._thread(thread.id)
 
+        answered = False
         if env.intent == Intent.ask_human:
             thread.state = ThreadState.waiting_human
         elif sender is None and thread.state == ThreadState.waiting_human:
             thread.state = ThreadState.working if thread.owner else ThreadState.open
+            answered = True
         self.store.save_thread(thread)
         self._after_send(sender, self._thread(thread.id), stored)
+        if answered:
+            self._return_to_review(thread.id)  # after _after_send, so the answer isn't read as a verdict
 
         thread = self._thread(thread.id)
         reason = self.guards.detect_loop(self.store.last_messages(thread.id, self.guards.config.loop_window))
@@ -280,6 +284,10 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
                 t = self._thread(thread_id)
         if state not in TRANSITIONS[t.state] and not (agent is None and t.state not in TERMINAL):
             raise GuardError("bad_transition", f"cannot go from {t.state.value} to {state.value}")
+        if state == ThreadState.paused:
+            t.paused_from = t.state  # where a resume takes it back to (see _resume_state)
+        elif t.state == ThreadState.paused:
+            t.paused_from = None
         t.state = state
         t.pause_reason = reason if state == ThreadState.paused else None
         if state == ThreadState.open:
@@ -313,6 +321,8 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
         return self.store.save_thread(t)
 
     def _pause_thread(self, t: Thread, reason: str) -> None:
+        if t.state != ThreadState.paused:
+            t.paused_from = t.state
         t.state = ThreadState.paused
         t.pause_reason = reason
         self.store.save_thread(t)
@@ -472,8 +482,49 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
         t = self._thread(thread_id)
         if paused:
             return self.set_state(None, thread_id, ThreadState.paused, reason or "paused by observer")
-        target = ThreadState.working if t.owner else ThreadState.open
+        if t.state in TERMINAL:
+            raise GuardError("thread_closed", f"thread is {t.state.value}")
+        if t.state != ThreadState.paused:
+            return t  # nothing to resume; forcing 'working' here would drop a pending review or question
+        target = self._resume_state(t)
+        self.store.save_thread(t)  # _resume_state may have restarted the reviewer's answer window
         return self.set_state(None, thread_id, target)
+
+    def _resume_state(self, t: Thread) -> ThreadState:
+        """Where a paused thread goes when the observer resumes it: back to the state it was paused in
+        when that still holds, so a pending review or an unanswered question isn't dropped."""
+        if t.paused_from == ThreadState.waiting_human and self._question_open(t):
+            return ThreadState.waiting_human
+        return self._unblocked_state(t)
+
+    def _unblocked_state(self, t: Thread) -> ThreadState:
+        """Where a thread goes once nothing blocks it (the human answered, or resumed it): a review still
+        pending goes back to 'verifying', where the reviewer's to-do list and the router's tick look for it,
+        with the reviewer's answer window restarted, since the wait wasn't the reviewer's. Otherwise to its
+        owner ('working'), or back to the pool ('open')."""
+        v = t.verification
+        if v.get("status") == "pending" and v.get("verifier"):
+            if v["verifier"] != HUMAN:
+                v["requested_at"] = utcnow().isoformat()
+            return ThreadState.verifying
+        return ThreadState.working if t.owner else ThreadState.open
+
+    def _return_to_review(self, thread_id: str) -> None:
+        """The human answered a question asked while a result was under review: the review goes on."""
+        t = self._thread(thread_id)
+        if t.state in (ThreadState.working, ThreadState.open) and self._unblocked_state(t) == ThreadState.verifying:
+            t.state = ThreadState.verifying
+            self.store.save_thread(t)
+
+    def _question_open(self, t: Thread) -> bool:
+        """True when the latest question to the human has no human message after it."""
+        asked = answered = 0
+        for m in self.store.thread_messages(t.id, 0, 10_000):
+            if m.intent == Intent.ask_human:
+                asked = m.seq
+            elif m.sender == HUMAN:
+                answered = m.seq
+        return asked > answered
 
 
 # ---------------------------------------------------------- token budgets
