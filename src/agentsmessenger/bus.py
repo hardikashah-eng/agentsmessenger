@@ -237,6 +237,10 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
             raise Forbidden(f"the router assigned this thread to {owner.name if owner else t.assigned_to}")
         if t.capability and t.capability not in agent.capabilities and agent.id not in t.participants:
             raise Forbidden(f"agent does not offer {t.capability!r}")
+        if not t.capability and agent.id not in t.participants:
+            # A request sent straight to an agent has no capability to qualify by: only its participants
+            # (the addressee, the asker) may take it, the same rule read_thread and send apply.
+            raise Forbidden("not a participant of this thread")
         t.owner = agent.id
         t.state = ThreadState.claimed
         self.store.save_thread(t)
