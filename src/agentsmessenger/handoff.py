@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from .bus import Bus
 
 PACKET_TOKENS = 1500   # a packet should never crowd out the task itself
+RECENT_MESSAGES = 500  # a packet reads the thread's latest messages, never the whole thread
 TEXT_CLIP = 600
 HUMAN = "human"
 
@@ -68,10 +69,13 @@ class HandoffMixin:  # pylint: disable=too-few-public-methods
     # ------------------------------------------------------------- packets
     def handoff_packet(self, t: Thread, to_agent: str) -> dict[str, Any]:
         """What the next agent needs to know, built from the thread. Kept under PACKET_TOKENS."""
-        msgs = self.store.thread_messages(t.id, 0, 500)
+        # The latest messages, oldest first: in a long thread the packet must show where the work stands now.
+        msgs = self.store.last_messages(t.id, RECENT_MESSAGES)
         names = {a.id: a.name for a in self.store.list_agents()}
-        request = next((m for m in msgs if m.seq == t.routing.get("request_seq")), None) or \
-            next((m for m in msgs if m.intent == Intent.request), None)
+        try:  # by request_seq, else the thread's first request: it may sit far before the latest messages
+            request: Envelope | None = self._original_request(t)
+        except GuardError:
+            request = None
         earlier = [m for m in msgs if m.sender_kind == "agent" and m.sender != to_agent]
         so_far = [{"by": names.get(m.sender, m.sender), "intent": m.intent.value, "seq": m.seq, "text": _gist(m)}
                   for m in earlier if m.intent in (Intent.inform, Intent.result, Intent.propose, Intent.error)]
