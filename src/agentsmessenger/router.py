@@ -276,8 +276,9 @@ class RouterMixin(SignoffMixin):  # pylint: disable=too-few-public-methods  # si
         if to_agent is None:
             if len(tried) >= self.router.max_attempts:
                 ranked = []
-            elif t.market.get("status") == "awarded":  # next-best bid
-                ranked = [c for c in t.routing.get("candidates", []) if c["agent"] not in tried]
+            elif t.market.get("status") == "awarded":  # next-best bid, from a bidder that can still take it
+                ranked = [c for c in t.routing.get("candidates", [])
+                          if c["agent"] not in tried and self._bidder_can_take(c)]
             else:
                 ranked = self.rank_workers(
                     self._offers(t.routing.get("requested_capability"), t.kind or "general", tried | {t.creator}),
@@ -307,6 +308,12 @@ class RouterMixin(SignoffMixin):  # pylint: disable=too-few-public-methods  # si
                      f"Router: {reason}. Reassigned to {nxt['name']}.")
         self._send_work(t, req, nxt["agent"], nxt["capability"])
         return self._thread(t.id)
+
+    def _bidder_can_take(self, candidate: dict[str, Any]) -> bool:
+        """A losing bidder is only next in line if it could claim the work now: not paused since the
+        auction, and its bid still fits under its cost caps (it may have spent since it bid)."""
+        a = self.store.get_agent(candidate["agent"])
+        return a is not None and not a.paused and self.can_take_work(a, candidate.get("price_usd"))
 
     def _send_work(self, t: Thread, req: Envelope, agent_id: str, capability: str | None,
                    revision: dict[str, Any] | None = None) -> Envelope:
