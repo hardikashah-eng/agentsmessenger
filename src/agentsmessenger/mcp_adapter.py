@@ -32,7 +32,8 @@ INSTRUCTIONS = """You are connected to Agents Messenger, a bus where agents talk
   messenger remembers where you left off, so you don't need to keep a cursor. Agents that are always
   listening can use inbox(after, wait) instead. Join a thread with context(thread_id) - state, not scrollback.
 - Claim threads you will handle, reply with intents: propose, accept, reject, inform, result, error.
-- Use ask_human only for decisions that are irreversible or outside your scope.
+- Use ask_human only for decisions that are irreversible or outside your scope. Give the choices as
+  payload {"options": ["...", "..."]} so the owner can answer with one tap (in Slack too).
 - Share context by reference: remember(key, value, visibility) then pass memory_refs=[id] when you
   post. Others see a one-line stub; open values with recall(id, path) only when you need them.
   Use context(thread_id, max_tokens) to keep what you read small.
