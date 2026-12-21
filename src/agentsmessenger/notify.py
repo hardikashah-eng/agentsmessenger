@@ -148,7 +148,7 @@ class Notifier:
         return sorted(out, key=lambda i: i["since"])
 
     def _last(self, t: Thread, intent: Intent) -> Envelope | None:
-        for env in reversed(self.store.thread_messages(t.id, 0, 10_000)):
+        for env in self.store.iter_thread_newest_first(t.id):
             if env.intent == intent:
                 return env
         return None

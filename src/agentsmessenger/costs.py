@@ -69,7 +69,7 @@ def task_cost(store: Store, t: Thread) -> dict[str, Any]:
     names.update({HUMAN: "you", SYSTEM: "messenger"})
     by_agent: dict[str, dict[str, Any]] = {}
     tokens = 0
-    for env in store.thread_messages(t.id, 0, 10_000):
+    for env in store.iter_thread(t.id):
         if not env.cost_usd and not env.tokens_used:
             continue
         row = by_agent.setdefault(env.sender, {"agent": names.get(env.sender, env.sender), "cost_usd": 0.0, "tokens": 0,

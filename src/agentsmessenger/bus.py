@@ -304,10 +304,11 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
         """An agent can't close its own work: 'done' means 'verified'."""
         if t.state == ThreadState.verifying:
             return t
-        mine = [m for m in self.store.thread_messages(t.id, 0, 10_000) if m.intent == Intent.result and m.sender == agent.id]
-        if not mine:
+        mine = next((m for m in self.store.iter_thread_newest_first(t.id)
+                     if m.intent == Intent.result and m.sender == agent.id), None)
+        if mine is None:
             raise GuardError("result_required", "post a result first; it is verified before the thread is done", 409)
-        self.maybe_verify(agent, t, mine[-1])
+        self.maybe_verify(agent, t, mine)
         return self._thread(t.id)
 
     @_serialized
@@ -403,7 +404,7 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
         t = self._thread(thread_id)
         if reader is not None and reader.id not in t.participants and not self._can_join(reader, t):
             raise Forbidden("not a participant of this thread")
-        msgs = self.store.thread_messages(thread_id, 0, 10_000)
+        msgs = list(self.store.iter_thread(thread_id))
         answered = {m.in_reply_to for m in msgs if m.intent in (Intent.result, Intent.reject, Intent.error) and m.in_reply_to}
         # A reply to the router's copy of a request answers the original too.
         copies = {int(k): v.get("original") for k, v in (t.routing.get("messages") or {}).items() if v.get("original")}

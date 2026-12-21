@@ -379,7 +379,7 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
         """Compare the finished job with the estimate: wall-clock time, tokens and cost.
         Posts the comparison, keeps it as a delivery record, and counts misses against the worker."""
         r = t.routing
-        msgs = [m for m in self.store.thread_messages(t.id, 0, 10_000) if m.sender == worker]
+        msgs = [m for m in self.store.iter_thread(t.id) if m.sender == worker]
         result = self.store.get_message(t.verification["result_seq"]) if t.verification.get("result_seq") else None
         start = datetime.fromisoformat(r["assigned_at"]) if r.get("assigned_at") else t.created_at
         took = ((result.created_at if result else utcnow()) - start).total_seconds()

@@ -100,14 +100,21 @@ def envelope_to_message(e: Envelope, t: Thread) -> dict[str, Any]:
 
 
 def thread_to_task(bus: Bus, t: Thread, history: int = 20) -> dict[str, Any]:
-    msgs = [m for m in bus.store.thread_messages(t.id, 0, 10_000) if m.sender_kind != "system"]
+    # The latest messages, newest first until there are enough; results come from the whole thread.
+    msgs: list[Envelope] = []
+    for m in bus.store.iter_thread_newest_first(t.id):
+        if m.sender_kind != "system":
+            msgs.append(m)
+            if len(msgs) >= max(history, 1):
+                break
+    msgs.reverse()
     state = "canceled" if t.blackboard.get("a2a_canceled") else STATE_MAP[t.state]
     status: dict[str, Any] = {"state": state, "timestamp": t.updated_at.isoformat()}
     if state in ("input-required", "failed") and msgs:
         status["message"] = envelope_to_message(msgs[-1], t)
     artifacts = [
         {"artifactId": f"seq-{m.seq}", "name": "result", "parts": envelope_to_parts(m)}
-        for m in msgs if m.intent == Intent.result
+        for m in bus.store.iter_thread(t.id) if m.sender_kind != "system" and m.intent == Intent.result
     ]
     return {
         "kind": "task", "id": t.id, "contextId": t.id, "status": status, "artifacts": artifacts,
