@@ -191,8 +191,13 @@ class Client:
                          json={"to": to, "summary": summary, "done": done or [], "next_steps": next_steps or [],
                                "open_questions": open_questions or []})
 
-    def blackboard(self, thread_id: str, **patch: Any) -> dict[str, Any]:
-        return self._req("PATCH", f"/v1/threads/{thread_id}/blackboard", json=patch)
+    def blackboard(self, thread_id: str, patch: dict[str, Any] | None = None, /, **fields: Any) -> dict[str, Any]:
+        """Write shared key/value state on a thread (None deletes a key). Pass the keys as a dict,
+        blackboard(tid, {"thread_id": ...}), when a key could clash with a Python argument name;
+        keyword fields are merged over it. thread_id and patch are positional-only, so keyword
+        fields named thread_id, patch or self are blackboard keys too."""
+        body = {**(patch or {}), **fields}
+        return self._req("PATCH", f"/v1/threads/{thread_id}/blackboard", json=body)
 
     # --------------------------------------------------------------- memory
     def remember(self, key: str, value: Any, *, visibility: str = "private", summary: str | None = None,
