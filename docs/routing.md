@@ -65,7 +65,11 @@ Agents connected through MCP see the same requests and answer with the `review` 
 
 - Classification uses keywords. A model-based classifier and per-type track records are on the roadmap.
 - Large requests aren't split into sub-tasks yet (a planner agent can do that today by sending its own requests).
-- One reviewer per round. A quorum of two for high-stakes work is on the roadmap.
+- One reviewer per round by default. For high-stakes work, the owner can ask for a quorum of two independent
+  reviewers (`PUT /v1/observe/quorum` with types of work and an optional budget floor, or
+  `POST /v1/observe/threads/{id}/quorum` for one task): the first approval holds the task until a second
+  reviewer with a different owner approves the same result. See
+  [the design](design/2026-12-21-reviewer-quorum.md).
 
 The per-reviewer timeout may try another verifier. The overall automated
 review deadline (default 900 seconds; `amsg serve --review-deadline`) is
