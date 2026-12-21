@@ -255,6 +255,8 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
             return t
         if state == ThreadState.verifying and agent is not None:
             raise Forbidden("verification starts when you post a result")
+        if state == ThreadState.open and agent is not None:
+            self.withdraw_review(t, f"{agent.name} released the thread")  # saved with the new state below
         if state == ThreadState.done:
             if agent is not None and self.router.verify and \
                     t.verification.get("status") not in ("approved", "overridden", "skipped"):
