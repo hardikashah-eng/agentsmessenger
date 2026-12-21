@@ -33,6 +33,7 @@ from .quick_add import mount_quick_add
 from .guards import GuardError
 from . import onboard, pwa
 from .router import classify, reliability
+from .otel import mount_otel
 from .workload import mount_workload
 from .schedules import mount_schedules
 from .signing import generate_keypair
@@ -142,6 +143,8 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
                 except Exception:  # pylint: disable=broad-exception-caught  # keep the loop alive; log and retry
                     log.exception("router tick failed")
                 app.state.planner.safe_tick()  # task breakdown: start ready steps, merge finished plans
+                if app.state.otel.enabled:  # OpenTelemetry spans; the HTTP post stays off the event loop
+                    await asyncio.to_thread(app.state.otel.safe_tick)
         task = asyncio.create_task(ticker()) if tick_seconds > 0 else None
         async with AsyncExitStack() as stack:
             if app.state.mcp_run is not None:  # the remote MCP endpoint's session manager
@@ -557,6 +560,7 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
     mount_a2a(app, bus)
     app.state.scheduler = mount_schedules(app, bus, observer_auth)
     mount_owner(app, owner)
+    app.state.otel = mount_otel(app, bus, observer_auth)  # a span per envelope to an OTLP backend (off unless configured)
     app.state.planner = mount_planner(app, bus, observer_auth)
     mount_oauth(app, bus, is_observer, owner)
     app.state.notifier = mount_notifications(app, bus, observer_auth)
