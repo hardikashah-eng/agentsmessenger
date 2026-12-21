@@ -251,10 +251,10 @@ class Store:
             # (thread, sender, day, cost) for each agent message with a finite cost; spend is only counted for agents.
             costs = []
             for r in self._db.execute("SELECT thread_id, sender, data FROM messages"):
-                d = json.loads(r[2])
+                d = json.loads(r[2])  # Python 3.10's fromisoformat does not accept the "Z" that Pydantic writes
                 cost = d.get("cost_usd")
                 if isinstance(cost, (int, float)) and math.isfinite(cost) and cost > 0:
-                    costs.append((r[0], r[1], d.get("sender_kind"), cost_day(datetime.fromisoformat(d["created_at"])), cost))
+                    costs.append((r[0], r[1], d.get("sender_kind"), cost_day(datetime.fromisoformat(d["created_at"].replace("Z", "+00:00"))), cost))
             with self._lock, self._db:
                 for account, day in days:
                     total = sum(c[4] for c in costs if c[2] == "agent" and c[3] == day and account in (ALL_AGENTS, c[1]))
