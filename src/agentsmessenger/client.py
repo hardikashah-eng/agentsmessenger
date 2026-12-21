@@ -7,7 +7,7 @@ from typing import Any, Callable, Iterator
 
 import httpx
 
-from .signing import sign
+from .signing import public_from_private, rotation_statement, sign, sign_statement
 
 
 class MessengerError(Exception):
@@ -222,3 +222,32 @@ class Client:
 
     def forget(self, memory_id: str) -> dict[str, Any]:
         return self._req("DELETE", f"/v1/memory/{memory_id}")
+
+    # --------------------------------------------------------- signing keys
+    def rotate_own_key(self, new_private_key: str) -> dict[str, Any]:
+        """Replace this agent's signing key with new_private_key's, proving it holds both keys.
+        Needs the current key as signing_key; on success this client signs with the new one."""
+        if not self.signing_key:
+            raise ValueError("rotate_own_key needs the current key as signing_key")
+        me = self.me()
+        new_public = public_from_private(new_private_key)
+        stmt = rotation_statement(me["id"], public_from_private(self.signing_key), new_public)
+        out = self._req("POST", "/v1/me/key", json={"public_key": new_public, "old_signature": sign_statement(stmt, self.signing_key),
+                                                    "new_signature": sign_statement(stmt, new_private_key)})
+        self.signing_key = new_private_key
+        return out
+
+    def rotate_key(self, agent: str, *, public_key: str | None = None, reason: str = "", new_token: bool = False,
+                   resume: bool = False) -> dict[str, Any]:
+        """Owner only: give an agent a new signing key and revoke its old one. With no public_key the
+        server makes a key pair and returns the private key once."""
+        body = {"public_key": public_key, "reason": reason, "new_token": new_token, "resume": resume}
+        return self._req("POST", f"/v1/observe/agents/{agent}/key", json=body)
+
+    def revoke_key(self, agent: str, *, reason: str = "", pause: bool = True) -> dict[str, Any]:
+        """Owner only: revoke an agent's signing key with no replacement (and pause it, by default)."""
+        return self._req("POST", f"/v1/observe/agents/{agent}/key/revoke", json={"reason": reason, "pause": pause})
+
+    def revoked_keys(self) -> list[dict[str, Any]]:
+        """The public revocation list: revoked agent keys, when, and what replaced them."""
+        return self._req("GET", "/v1/keys/revoked")
