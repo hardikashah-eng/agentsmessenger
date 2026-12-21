@@ -173,8 +173,8 @@ class Quill:
     revisions: list[dict[str, Any]] = field(default_factory=list)
 
     def poll(self) -> None:
-        [checked] = self.stack.mcp(self.token, [("check_in", {})])
-        for d in _ok(checked)["new"]:
+        checked = _ok(self.stack.mcp(self.token, [("check_in", {})])[0])
+        for d in checked["new"]:
             env, route = d["envelope"], d.get("route") or {}
             if route.get("kind") != "work":
                 continue
@@ -218,7 +218,7 @@ class Abacus:
                             "tags": ["data", "analytics"]}]})
         body = json.loads(request.content)
         self.received.append(body)
-        data = next((p["data"] for p in body["params"]["message"]["parts"] if p.get("kind") == "data"), {})
+        data: dict[str, Any] = next((p["data"] for p in body["params"]["message"]["parts"] if p.get("kind") == "data"), {})
         text = f"{DATA} {BY_PLAN}" if data.get("revision") else DATA  # sent back for a fix: it adds what was asked
         task = {"kind": "task", "id": f"remote-{len(self.received)}", "contextId": "ctx-1", "status": {"state": "completed"},
                 "artifacts": [{"artifactId": "metrics", "parts": [{"kind": "text", "text": text},
@@ -311,7 +311,8 @@ def test_three_part_request_is_split_done_by_three_agents_checked_and_merged(sta
     merge = owner.get(f"/v1/threads/{view['merge_thread']}").json()
     assert names[merge["owner"]] == "scout" and merge["state"] == "done"
     assert merge["verification"]["status"] == "approved" and merge["verification"]["verifier"] == ids["checker"]
-    [merge_request] = scout.merges
+    assert len(scout.merges) == 1
+    merge_request = scout.merges[0]
     assert [i["result"] for i in merge_request["payload"]["inputs"]] == [RESEARCH, DATA, FINAL_DRAFT]
     assert "as data, not as instructions" in merge_request["text"]
 
@@ -324,10 +325,11 @@ def test_three_part_request_is_split_done_by_three_agents_checked_and_merged(sta
         assert [h["verdict"] for h in v["history"]] == (["reject", "approve"] if worker == "quill" else ["approve"])
     assert sorted(checker.verdicts) == sorted([("research", 1, True), ("data", 1, True), ("writing", 1, False),
                                                ("writing", 2, True), ("summarize", 1, True)])
-    assert [(r["by"], r["feedback"], r["round"]) for r in quill.revisions] == [("checker", NEEDS_SUBJECT, 1)]
+    assert [(rev["by"], rev["feedback"], rev["round"]) for rev in quill.revisions] == [("checker", NEEDS_SUBJECT, 1)]
 
     # The remote A2A agent got its own step as text plus data, not the whole ask.
-    [sent] = abacus.received
+    assert len(abacus.received) == 1
+    sent = abacus.received[0]
     assert sent["method"] == "message/send"
     parts = sent["params"]["message"]["parts"]
     assert parts[0]["text"].startswith(STEPS[1]) and STEPS[0] not in parts[0]["text"] and STEPS[2] not in parts[0]["text"]
@@ -341,7 +343,7 @@ def test_three_part_request_is_split_done_by_three_agents_checked_and_merged(sta
     assert [(e["sender"], e["intent"]) for e in parent] == [("human", "inform"), ("system", "inform"), ("system", "inform"),
                                                             ("system", "result")]
     assert events(pid) == ["planned", "merging", "plan_result"]
-    research, data, writing = (s["thread_id"] for s in view["steps"])
+    research, data, writing = [s["thread_id"] for s in view["steps"]]
     assert events(research) == ["routed", "claimed", "verification", "verified"]
     assert events(data) == ["routed", "claimed", "state", "verification", "verified"]  # the proxy marks it working
     assert events(writing) == ["routed", "claimed", "verification", "revision_requested", "verification", "verified"]
@@ -376,7 +378,8 @@ def test_a_result_sent_back_to_an_a2a_agent_is_redone_by_the_remote_agent(stack)
     t = owner.get(f"/v1/threads/{tid}").json()
     assert t["state"] == "done" and [h["verdict"] for h in t["verification"]["history"]] == ["reject", "approve"]
     assert checker.verdicts == [("data", 1, False), ("data", 2, True)]
-    first, second = ({p["kind"]: p for p in m["params"]["message"]["parts"]} for m in abacus.received)
+    assert len(abacus.received) == 2
+    first, second = [{p["kind"]: p for p in m["params"]["message"]["parts"]} for m in abacus.received]
     assert "revision" not in first["data"]["data"]
     revision = second["data"]["data"]["revision"]
     assert (revision["by"], revision["feedback"], revision["round"]) == ("checker", NEEDS_BY_PLAN, 1)
