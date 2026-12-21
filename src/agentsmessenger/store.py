@@ -724,11 +724,21 @@ class Store:
         )
         return [Thread.model_validate_json(row[0]) for row in rows]
 
-    def threads_in_states(self, states: Iterable[str], limit: int = 500) -> list[Thread]:
+    def threads_in_states(self, states: Iterable[str], limit: int | None = None) -> list[Thread]:
+        """Threads in these states, longest idle first.
+
+        Every thread by default: the tickers (claim and review timeouts, auction closes, plans, notifications)
+        must see all live threads, or a backlog of old idle ones hides newer threads from them for good.
+        Pass `limit` only where a capped list is fine, such as a page that shows the oldest few.
+        """
         states = list(states)
-        rows = self._db.execute(
-            f"SELECT data FROM threads WHERE json_extract(data, '$.state') IN ({','.join('?' * len(states))}) "
-            "ORDER BY updated_at LIMIT ?", [*states, limit]).fetchall()
+        sql = (f"SELECT data FROM threads WHERE json_extract(data, '$.state') IN ({','.join('?' * len(states))}) "
+               "ORDER BY updated_at, id")
+        params: list[Any] = [*states]
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(limit)
+        rows = self._db.execute(sql, params).fetchall()
         return [Thread.model_validate_json(r[0]) for r in rows]
 
     # --------------------------------------------------------- reputation
