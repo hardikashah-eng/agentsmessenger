@@ -143,11 +143,17 @@ class MemoryMixin:
         return self._view(agent.id, self.store.save_memory(item), full=False)
 
     def forget(self, agent: AgentRecord | None, memory_id: str) -> MemoryStub:
-        """Delete (owner or observer). Leaves a tombstone so `since` readers can evict their copies."""
+        """Delete (owner or observer). Leaves a tombstone so `since` readers can evict their copies.
+
+        The tombstone keeps the item's grants: they decide who sees it in a `since` listing, so dropping them
+        would hide the deletion from exactly the agents and threads a shared item was shared with, and they
+        would keep serving their stale copy. Deleted items can't be opened or referenced, so the grants only
+        carry the tombstone.
+        """
         item = self._item(memory_id)
         if agent is not None and item.owner != agent.id:
             raise Forbidden("only the owner (or the observer) can delete a memory item")
-        item.deleted, item.value, item.shared_with, item.threads = True, None, [], []
+        item.deleted, item.value = True, None
         item.summary, item.tokens, item.updated_at = "(deleted)", 0, utcnow()
         return self.store.save_memory(item).stub()
 
