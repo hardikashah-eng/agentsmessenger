@@ -245,4 +245,3 @@ def run_cli(a: argparse.Namespace) -> int:
     if out.get("agent", {}).get("paused"):
         print("The agent is paused; resume it once it has its new key (--resume, or Resume on the home page).", file=sys.stderr)
     return 0
-
