@@ -285,6 +285,8 @@ class RouterMixin(SignoffMixin):  # pylint: disable=too-few-public-methods  # si
                 on_failure: bool = False) -> Thread | None:
         """Give the request to the next candidate (or a specific agent). With nobody left: after a
         failure, return None so the thread fails; otherwise (nobody responded) ask the human."""
+        if self.withdraw_review(t, reason):
+            self.store.save_thread(t)
         tried = set(t.routing.get("tried", []))
         if to_agent is None:
             if len(tried) >= self.router.max_attempts:
@@ -384,6 +386,8 @@ class RouterMixin(SignoffMixin):  # pylint: disable=too-few-public-methods  # si
             return
         if v.get("status") == "pending" and sender.id == v.get("verifier"):
             return
+        if (t.routing.get("messages") or {}).get(str(result.in_reply_to), {}).get("kind") == "verification":
+            return  # a verdict (say, one that came after its review was withdrawn) is never work to review
         if t.owner and sender.id != t.owner:
             return  # only the worker's results are reviewed
         if not t.owner:
@@ -555,6 +559,18 @@ class RouterMixin(SignoffMixin):  # pylint: disable=too-few-public-methods  # si
             return
         self.apply_verdict(t, sender.id, self.parse_verdict(env), str(env.payload.get("notes") or env.text or ""),
                            env.payload.get("issues"))
+
+    @staticmethod
+    def withdraw_review(t: Thread, reason: str) -> bool:
+        """The work left the agent whose result is under review (it released or failed the thread, handed it
+        off, or the observer gave it to someone else). Withdraw the pending review, so a verdict that comes in
+        later can't close the thread, pay that agent or count as its approval. Changes `t`; the caller saves it.
+        True if a review was withdrawn."""
+        v = t.verification
+        if v.get("status") != "pending":
+            return False
+        v.update({"status": "withdrawn", "withdrawn_reason": reason[:300], "withdrawn_at": utcnow().isoformat()})
+        return True
 
     @staticmethod
     def handoff_review_seq(t: Thread) -> int | None:
