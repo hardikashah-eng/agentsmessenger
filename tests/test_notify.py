@@ -76,15 +76,31 @@ def test_new_items_are_batched_then_sent_once(env):
     assert n.run()["reason"] == "batching"
     clock.advance(seconds=30)
     deliver(bus, writer, "blog intro")
-    clock.advance(seconds=31)
-    assert n.run()["reason"] == "batching"  # the second item is still fresh
-    clock.advance(seconds=30)
-    out = n.run()
+    clock.advance(seconds=29)
+    assert n.run()["reason"] == "batching"  # the first item has waited 59 s
+    clock.advance(seconds=1)
+    out = n.run()  # the first item has waited batch_s: the burst goes as one digest
     assert out["sent"] and out["channels"] == ["email", "push"] and out["new"] == 2
     assert out["digest"]["title"] == "2 things are waiting on you"
     assert [i["type"] for i in out["digest"]["items"]] == ["question", "approve"]
     assert n.run()["reason"] == "nothing_new"  # nothing is sent twice
     assert len(n.outbox()) == 2
+
+
+def test_a_steady_trickle_cannot_hold_the_digest_back(env):
+    """A new item every 40 s (less than batch_s) must not keep resetting the wait: the digest goes once the
+    oldest new item has waited batch_s, and later items wait for the next digest."""
+    bus, _, writer, n, clock = env
+    sent_at = []
+    for k in range(6):
+        ask(bus, writer, f"question {k}")
+        out = n.run()
+        if out["sent"]:
+            sent_at.append((k * 40, out["new"]))
+        clock.advance(seconds=40)
+    assert sent_at, "the first question is still unsent after 200 s"
+    assert sent_at[0] == (80, 3)  # first question waited 80 s >= 60 s; the 2 that came meanwhile ride along
+    assert sent_at[1:] == [(200, 3)]  # the next batch starts with question 3, sent once it has waited 60 s+
 
 
 def test_one_reminder_per_item(env):

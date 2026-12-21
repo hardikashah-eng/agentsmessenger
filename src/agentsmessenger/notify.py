@@ -52,7 +52,7 @@ class NotifyPrefs(BaseModel):
     tz: str = Field("UTC", max_length=64)
     quiet_start: str | None = Field(None, pattern=r"^\d{2}:\d{2}$", description="e.g. 22:00, in tz")
     quiet_end: str | None = Field(None, pattern=r"^\d{2}:\d{2}$", description="e.g. 07:30, in tz")
-    batch_s: int = Field(60, ge=0, le=3600, description="wait this long after something new, to send one digest")
+    batch_s: int = Field(60, ge=0, le=3600, description="after the first new item, wait this long to gather a burst into one digest")
     remind_after_s: int = Field(4 * 3600, ge=600, le=7 * 86400, description="remind once about items still waiting")
     max_per_hour: int = Field(6, ge=1, le=60)
 
@@ -194,8 +194,10 @@ class Notifier:
         elif not new and not due_reminders:
             reason = "nothing_new"
         elif new and not due_reminders and \
-                min(now - datetime.fromisoformat(state["first_seen"][i["key"]]) for i in new) < timedelta(seconds=prefs.batch_s):
-            reason = "batching"  # something just arrived; wait a little so a burst becomes one message
+                max(now - datetime.fromisoformat(state["first_seen"][i["key"]]) for i in new) < timedelta(seconds=prefs.batch_s):
+            # Wait until the OLDEST new item has waited batch_s, so a burst becomes one message. Timing it from the
+            # newest item would let a steady trickle (one item every < batch_s) hold the digest back forever.
+            reason = "batching"
         elif in_quiet_hours(prefs, now):
             reason = "quiet_hours"
         elif len(state["digests"]) >= prefs.max_per_hour:
