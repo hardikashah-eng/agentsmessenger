@@ -97,7 +97,7 @@ class OnboardBody(BaseModel):
     kind: str
     skills: list[str]
     can_review: bool | None = None
-    cost_hint_usd: float | None = None
+    cost_hint_usd: float | None = Field(None, ge=0, allow_inf_nan=False)  # checked here so a bad price is a 422, not a 500
     description: str = ""
     owner: str = ""
     remote_url: str | None = None

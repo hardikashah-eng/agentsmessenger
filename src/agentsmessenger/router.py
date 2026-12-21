@@ -129,6 +129,14 @@ WEIGHTS = {
 }
 
 
+def known_cost(a: AgentRecord) -> float | None:
+    """The agent's cost hint if the router can rank it: a finite number of USD, 0 or more. Anything else
+    (infinity or NaN from a card built in memory, or a negative value) counts as unknown, because one
+    such value turns every candidate's cost score into NaN and the sort order into chance."""
+    hint = a.cost_hint_usd
+    return hint if hint is not None and 0 <= hint < float("inf") else None  # NaN fails both comparisons
+
+
 def reliability(stats: dict[str, float]) -> float:
     """Share of an agent's work that held up, with a neutral prior for newcomers."""
     good = stats["approved"]
@@ -163,17 +171,18 @@ class RouterMixin(SignoffMixin):  # pylint: disable=too-few-public-methods  # si
         With `kind`, an agent's reviewer rating for that type of work replaces its overall track record."""
         w = WEIGHTS.get(strategy or self.router.strategy, WEIGHTS["balanced"])
         now = utcnow()
-        costs = [a.cost_hint_usd for a, _, _ in pairs if a.cost_hint_usd is not None]
+        costs = [c for c in (known_cost(a) for a, _, _ in pairs) if c is not None]
         top = max(costs, default=0.0)
         out = []
         for a, cap, exact in pairs:
-            if budget_left is not None and a.cost_hint_usd is not None and a.cost_hint_usd > budget_left + 1e-9:
+            cost = known_cost(a)
+            if budget_left is not None and cost is not None and cost > budget_left + 1e-9:
                 continue  # can't afford it
             st = self.store.stats(a.id)
             rep = self.store.reputation(a.id, kind, "reviewer") if kind else None
             parts = {
                 "reliability": rep["alpha"] / (rep["alpha"] + rep["beta"]) if rep else reliability(st),
-                "cost": 0.5 if a.cost_hint_usd is None else (1.0 if top <= 0 else 1 - a.cost_hint_usd / top * 0.9),
+                "cost": 0.5 if cost is None else (1.0 if top <= 0 else 1 - cost / top * 0.9),
                 "load": 1 / (1 + self.store.load(a.id)),
                 "online": 1.0 if self.is_online(a, now) else 0.3,
                 "exact": 1.0 if exact else 0.0,
@@ -184,7 +193,7 @@ class RouterMixin(SignoffMixin):  # pylint: disable=too-few-public-methods  # si
             if prefer_not and a.id in prefer_not:
                 score -= 0.2
             out.append({"agent": a.id, "name": a.name, "capability": cap, "score": round(score, 3),
-                        "cost_hint_usd": a.cost_hint_usd, "vendor": a.vendor,
+                        "cost_hint_usd": cost, "vendor": a.vendor,
                         "track_record": f"{int(st['approved'])} approved, {int(st['rejected'])} rejected, "
                                         f"{int(st['failed'] + st['timeouts'])} failed",
                         "online": parts["online"] == 1.0, "load": self.store.load(a.id)})
