@@ -74,7 +74,7 @@ def test_bad_snapshots_fail_closed(bad, match):
 
 def test_too_few_threads_is_not_enough_data_even_when_worse():
     report = compare_threads(batch(0, 5), batch(10, 5, outcome="failed"))
-    assert report["verdict"] == "not_enough_data" and report["regressions"] == []
+    assert report["verdict"] == "not_enough_data" and not report["regressions"]
     assert report["changes"]["success_rate"] == -1
 
 
@@ -170,7 +170,12 @@ def test_database_read_leaves_the_file_untouched(tmp_path):
     files = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
     rows = db_snapshots(str(path))
     assert len(rows) == 3
-    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == files
+    after = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    # Every file that was there is byte-for-byte the same. A read-only open of a WAL database
+    # may leave SQLite's empty -wal and shared-memory index beside it; nothing is written to the WAL.
+    assert {name: after[name] for name in files} == files
+    assert set(after) - set(files) <= {"live.db-wal", "live.db-shm"}
+    assert not after.get("live.db-wal", b"") or after.get("live.db-wal") == files.get("live.db-wal")
     with pytest.raises(ValueError, match="no database"):
         db_snapshots(str(tmp_path / "missing.db"))
 
