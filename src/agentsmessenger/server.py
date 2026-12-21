@@ -31,6 +31,7 @@ from .remote_mcp import mount_remote_mcp
 from .bus import HUMAN, Bus, Forbidden, NotFound
 from .quick_add import mount_quick_add
 from .guards import GuardError
+from .delegation import mount_delegations
 from . import onboard, pwa
 from .router import classify, reliability
 from .workload import mount_workload
@@ -304,6 +305,8 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
         return bus.redact(bus.update_blackboard(agent, thread_id, patch), agent.id)
 
     mount_handoffs(app, bus, agent_auth)  # POST /v1/threads/{id}/handoff: pass work on with a note
+    # Short-lived tokens that act as an agent in one thread only, on behalf of a named person (amd_...).
+    app.state.delegations = mount_delegations(app, bus, observer_auth, agent_auth)
 
     @app.post("/v1/threads/{thread_id}/bids", status_code=201)
     def bid(thread_id: str, body: BidBody, agent: AgentRecord = Depends(agent_auth)) -> dict[str, Any]:
