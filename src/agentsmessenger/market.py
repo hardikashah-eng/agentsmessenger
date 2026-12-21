@@ -30,6 +30,7 @@ Pay on approval
 
 from __future__ import annotations
 
+import math
 import random
 import statistics
 from collections import defaultdict
@@ -69,6 +70,11 @@ class MarketConfig:
     probation_tasks: int = 5         # agents with fewer finished tasks of a type are "new" at it
     explore_rate: float = 0.1        # share of work given to a new agent when an established one would win
     default_eta_s: float = 120.0
+
+
+def usable_eta(eta_s: Any) -> bool:
+    """A promised duration the ranking can use: a finite number of seconds above zero."""
+    return isinstance(eta_s, (int, float)) and math.isfinite(eta_s) and eta_s > 0
 
 
 def label(kind: str | None) -> str:
@@ -118,7 +124,7 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
         known = [o["price_usd"] for o in offers if o.get("price_usd") is not None]
         fallback = statistics.median(known) if known else 1.0
         slips = {o["agent"].id: self.eta_slip(o["agent"].id) for o in offers}
-        credible = {o["agent"].id: o["eta_s"] * slips[o["agent"].id] for o in offers if o.get("eta_s")}
+        credible = {o["agent"].id: o["eta_s"] * slips[o["agent"].id] for o in offers if usable_eta(o.get("eta_s"))}
         typical = statistics.median(credible.values()) if credible else None
         out = []
         for o in offers:
@@ -190,6 +196,8 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
         """eta_at is a wall-clock time ("done by 14:30 UTC"); eta_s a duration. Give either."""
         t = self._thread(thread_id)
         now = utcnow()
+        if eta_s is not None and eta_at is None and (not math.isfinite(eta_s) or eta_s < 0):
+            raise GuardError("bad_bid", "eta_s must be a number of seconds, 0 or more", 422)
         if eta_at is not None:
             if eta_at.tzinfo is None:
                 raise GuardError("bad_bid", "eta_at needs a timezone, e.g. 2026-11-06T14:30:00Z", 422)
@@ -205,16 +213,20 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
             raise Forbidden("you were not invited to bid on this request")
         if agent.paused:
             raise GuardError("agent_paused", "this agent has been paused", 423)
-        if price_usd < 0:
-            raise GuardError("bad_bid", "price_usd must be 0 or more", 422)
+        if not math.isfinite(price_usd) or price_usd < 0:
+            raise GuardError("bad_bid", "price_usd must be a number, 0 or more", 422)
         if not self.can_take_work(agent, price_usd):
             raise GuardError("cost_cap_reached", "this bid is more than you have left under your cost cap", 402)
         if t.budget_usd is not None and price_usd > t.budget_usd - t.spent_usd + 1e-9:
             raise GuardError("over_budget", f"the budget for this request is ${t.budget_usd:.2f}", 422)
-        if t.deadline and eta_s and utcnow() + timedelta(seconds=eta_s) > t.deadline:
+        try:
+            due = now + timedelta(seconds=eta_s) if eta_s else None
+        except OverflowError as e:
+            raise GuardError("bad_bid", "eta_s is too far in the future", 422) from e
+        if t.deadline and due and due > t.deadline:
             raise GuardError("too_slow", "your ETA is past the request's deadline", 422)
         m["bids"][agent.id] = {"price_usd": round(price_usd, 6), "eta_s": eta_s, "tokens_est": tokens_est,
-                               "eta_at": (now + timedelta(seconds=eta_s)).isoformat() if eta_s else None,
+                               "eta_at": due.isoformat() if due else None,
                                "plan": plan[:1000], "confidence": confidence, "at": now.isoformat()}
         self.store.save_thread(t)
         if set(m["bids"]) >= set(m["invited"]):
