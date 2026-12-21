@@ -7,6 +7,7 @@ payload and the intent are what agents act on.
 from __future__ import annotations
 
 import json
+import math
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
@@ -16,6 +17,11 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def usable_price(price: Any) -> bool:
+    """A price the router can rank and the ledger can pay: a finite number of USD, 0 or more."""
+    return isinstance(price, (int, float)) and not isinstance(price, bool) and math.isfinite(price) and price >= 0
 
 
 class Intent(str, Enum):
@@ -115,6 +121,16 @@ class AgentCard(BaseModel):
                 raise ValueError(f"invalid capability: {c!r}")
         return sorted(set(v))
 
+    @field_validator("rates")
+    @classmethod
+    def _rates(cls, v: dict[str, float]) -> dict[str, float]:
+        # A negative price would win every ranking and charge the worker on approval. Infinity or NaN is
+        # saved as null in the card's JSON, and then the agent can't be read back: the directory stops loading.
+        bad = sorted(k for k, price in v.items() if not usable_price(price))
+        if bad:
+            raise ValueError(f"rates must be finite prices of 0 or more; check {bad}")
+        return v
+
     @model_validator(mode="after")
     def _skills_match(self) -> "AgentCard":
         unknown = [s.id for s in self.skills if s.id not in self.capabilities]
@@ -128,6 +144,15 @@ class AgentRecord(AgentCard):
     paused: bool = False
     registered_at: datetime
     last_seen: datetime | None = None
+
+    @field_validator("rates", mode="before")
+    @classmethod
+    def _rates(cls, v: Any) -> Any:
+        """Records saved before rates were checked may hold null or negative prices. Drop those entries
+        (the agent's cost hint is used instead) rather than fail to load the agent and the whole directory."""
+        if not isinstance(v, dict):
+            return v
+        return {k: price for k, price in v.items() if usable_price(price)}
 
 
 class Address(BaseModel):
