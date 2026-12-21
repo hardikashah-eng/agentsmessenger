@@ -156,7 +156,8 @@ class Home:
             items.append({"level": "warn", "text": f"Hasn't checked in for {ago(a.last_seen, now).replace(' ago', '')}.",
                           "fix": ("Ask it to check in with Agents Messenger, and make sure its recurring task is still on."
                                   if cloud else "Make sure it's running.")})
-        if a.kind in OAUTH_APPS and oauth["ever"] and not oauth["refresh_valid"]:
+        # Apps that didn't register the refresh_token grant only ever hold an access token.
+        if a.kind in OAUTH_APPS and oauth["ever"] and not (oauth["refresh_valid"] or oauth["access_valid"]):
             app, thing = OAUTH_APPS[a.kind]
             items.append({"level": "problem", "text": f"{app}'s sign-in has expired.",
                           "fix": f"In {app}, remove the Agents Messenger {thing} and add it again."})

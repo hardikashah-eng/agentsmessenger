@@ -11,6 +11,11 @@ The messenger is its own authorization server. A connecting app:
    token (and can create the agent right there), or paste that agent's own token;
 5. swaps the code for tokens at /oauth/token (PKCE S256 required; refresh tokens rotate).
 
+Grant types: an app registers authorization_code (required) and, unless it says otherwise, refresh_token.
+Only an app that registered refresh_token gets refresh tokens or may use that grant (RFC 6749 section 5.2,
+unauthorized_client). Values the messenger doesn't support are dropped from the registration and the reply
+lists what was kept (RFC 7591 section 2 lets the server replace requested metadata).
+
 Access tokens (amo_...) authenticate as that agent everywhere, not just on /mcp.
 """
 
@@ -34,11 +39,13 @@ from .guards import GuardError
 from .home import public_url_guess
 from .models import AgentCard, AgentRecord, utcnow
 from .owner import Owner
+from .store import Store
 
 ACCESS_TTL = timedelta(hours=24)
 REFRESH_TTL = timedelta(days=60)
 CODE_TTL = timedelta(minutes=10)
 SCOPE = "agent"
+GRANT_TYPES = ("authorization_code", "refresh_token")
 NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 
 
@@ -89,6 +96,44 @@ def _guess_kind(client_name: str) -> str:
     return "remote-mcp"
 
 
+def _registered_grants(raw: Any) -> tuple[list[str], str | None]:
+    """The grant_types to store for a registering client, or why the request is refused.
+
+    Omitted means both supported grants, as before. Unsupported values are dropped, not echoed back as if granted.
+    """
+    if not raw:
+        return list(GRANT_TYPES), None
+    if not isinstance(raw, list) or not all(isinstance(g, str) for g in raw):
+        return [], "grant_types must be a list of strings"
+    if "authorization_code" not in raw:
+        return [], "authorization_code grant is required"
+    return [g for g in GRANT_TYPES if g in raw], None
+
+
+def _client_allows(client: dict[str, Any], grant: str) -> bool:
+    """Whether a registered client may use a grant. A client stored without a grant_types list keeps both grants."""
+    grants = client.get("grant_types")
+    if isinstance(grants, str):  # older registrations could store a space-separated string
+        grants = grants.split()
+    elif not isinstance(grants, list):
+        grants = list(GRANT_TYPES)
+    return grant in GRANT_TYPES and grant in grants
+
+
+def _mint_tokens(store: Store, client: dict[str, Any], agent_id: str, scope: str) -> dict[str, Any]:
+    """Save and return a new access token, plus a refresh token only for clients that registered that grant."""
+    now = utcnow()
+    access = "amo_" + secrets.token_urlsafe(32)
+    store.oauth_save_token(access, "access", client["client_id"], agent_id, scope, now + ACCESS_TTL)
+    body: dict[str, Any] = {"access_token": access, "token_type": "Bearer",
+                            "expires_in": int(ACCESS_TTL.total_seconds()), "scope": scope}
+    if _client_allows(client, "refresh_token"):
+        refresh = "amr_" + secrets.token_urlsafe(32)
+        store.oauth_save_token(refresh, "refresh", client["client_id"], agent_id, scope, now + REFRESH_TTL)
+        body["refresh_token"] = refresh
+    return body
+
+
 async def _form(request: Request) -> dict[str, list[str]]:
     return parse_qs((await request.body()).decode("utf-8", "replace"), keep_blank_values=True)
 
@@ -112,7 +157,7 @@ def mount_oauth(app: FastAPI, bus: Bus, is_observer: Callable[[str | None], bool
         return {"issuer": base, "authorization_endpoint": f"{base}/oauth/authorize",
                 "token_endpoint": f"{base}/oauth/token", "registration_endpoint": f"{base}/oauth/register",
                 "revocation_endpoint": f"{base}/oauth/revoke", "scopes_supported": [SCOPE],
-                "response_types_supported": ["code"], "grant_types_supported": ["authorization_code", "refresh_token"],
+                "response_types_supported": ["code"], "grant_types_supported": list(GRANT_TYPES),
                 "code_challenge_methods_supported": ["S256"],
                 "token_endpoint_auth_methods_supported": ["none", "client_secret_post", "client_secret_basic"],
                 "authorization_response_iss_parameter_supported": True}
@@ -130,9 +175,9 @@ def mount_oauth(app: FastAPI, bus: Bus, is_observer: Callable[[str | None], bool
         method = meta.get("token_endpoint_auth_method") or "client_secret_basic"
         if method not in ("none", "client_secret_post", "client_secret_basic"):
             return _err("invalid_client_metadata", f"unsupported token_endpoint_auth_method {method!r}")
-        grants = meta.get("grant_types") or ["authorization_code", "refresh_token"]
-        if "authorization_code" not in grants:
-            return _err("invalid_client_metadata", "authorization_code grant is required")
+        grants, problem = _registered_grants(meta.get("grant_types"))
+        if problem:
+            return _err("invalid_client_metadata", problem)
         data = {"client_name": str(meta.get("client_name") or "an app")[:100], "redirect_uris": uris,
                 "token_endpoint_auth_method": method, "grant_types": grants, "response_types": ["code"]}
         secret = None if method == "none" else "amcs_" + secrets.token_urlsafe(32)
@@ -239,13 +284,8 @@ def mount_oauth(app: FastAPI, bus: Bus, is_observer: Callable[[str | None], bool
             return None
         return client
 
-    def issue(client_id: str, agent_id: str, scope: str) -> JSONResponse:
-        access, refresh = "amo_" + secrets.token_urlsafe(32), "amr_" + secrets.token_urlsafe(32)
-        now = utcnow()
-        store.oauth_save_token(access, "access", client_id, agent_id, scope, now + ACCESS_TTL)
-        store.oauth_save_token(refresh, "refresh", client_id, agent_id, scope, now + REFRESH_TTL)
-        return JSONResponse({"access_token": access, "token_type": "Bearer", "expires_in": int(ACCESS_TTL.total_seconds()),
-                             "refresh_token": refresh, "scope": scope}, headers=NO_STORE)
+    def issue(client: dict[str, Any], agent_id: str, scope: str) -> JSONResponse:
+        return JSONResponse(_mint_tokens(store, client, agent_id, scope), headers=NO_STORE)
 
     @app.post("/oauth/token", include_in_schema=False)
     async def token(request: Request) -> JSONResponse:
@@ -253,7 +293,12 @@ def mount_oauth(app: FastAPI, bus: Bus, is_observer: Callable[[str | None], bool
         client = client_auth(request, form)
         if not client:
             return _err("invalid_client", "unknown client or wrong secret", 401)
-        grant = form.get("grant_type")
+        grant = form.get("grant_type") or ""
+        if grant not in GRANT_TYPES:
+            return _err("unsupported_grant_type", f"grant_type {grant!r} is not supported")
+        if not _client_allows(client, grant):
+            # Checked before the refresh token is looked up, so a refused request doesn't spend it.
+            return _err("unauthorized_client", f"this app did not register the {grant} grant")
         if grant == "authorization_code":
             data = store.oauth_take_code(form.get("code", ""))
             if not data or data["client_id"] != client["client_id"]:
@@ -263,13 +308,11 @@ def mount_oauth(app: FastAPI, bus: Bus, is_observer: Callable[[str | None], bool
             verifier = form.get("code_verifier", "")
             if not verifier or not secrets.compare_digest(_s256(verifier), data["challenge"]):
                 return _err("invalid_grant", "PKCE verification failed")
-            return issue(client["client_id"], data["agent_id"], data["scope"])
-        if grant == "refresh_token":
-            data = store.oauth_take_refresh(form.get("refresh_token", ""), client["client_id"])
-            if not data:
-                return _err("invalid_grant", "the refresh token is invalid or expired")
-            return issue(client["client_id"], data["agent_id"], data["scope"])
-        return _err("unsupported_grant_type", f"grant_type {grant!r} is not supported")
+            return issue(client, data["agent_id"], data["scope"])
+        data = store.oauth_take_refresh(form.get("refresh_token", ""), client["client_id"])
+        if not data:
+            return _err("invalid_grant", "the refresh token is invalid or expired")
+        return issue(client, data["agent_id"], data["scope"])
 
     @app.post("/oauth/revoke", include_in_schema=False)
     async def revoke(request: Request) -> Response:
