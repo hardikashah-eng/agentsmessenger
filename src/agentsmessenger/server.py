@@ -24,6 +24,7 @@ from .costs import mount_costs
 from .home import Home
 from .notify import mount_notifications
 from .oauth import mount_oauth, public_url
+from .owner_rules import mount_owner_rules
 from .owner import Owner, mount_owner
 from .plain_ask import mount_plain_ask
 from .planner import mount_planner
@@ -510,6 +511,7 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
         return {"thread_id": env.thread_id}
 
     mount_plain_ask(app, bus, observer_auth)  # the assign box: "@coder fix it by 5pm, under $2", with a preview
+    app.state.owner_rules = mount_owner_rules(app, bus, observer_auth, agent_auth)  # "Never send price commitments", on every envelope
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, bool]:
