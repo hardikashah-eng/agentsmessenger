@@ -61,6 +61,25 @@ ol.steps{padding-left:20px;margin:10px 0}ol.steps li{margin:6px 0}
 .spin{width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:s 1s linear infinite}
 @keyframes s{to{transform:rotate(360deg)}}
 details summary{cursor:pointer;color:var(--muted);font-size:14px}
+/* A split request as a tree: the request, its steps (agent, status, what each waits for), the combined answer. */
+.pt{margin-top:8px}.pt-bar{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.pt-toggle{background:none;border:0;color:var(--accent);padding:4px 0;font-size:13.5px;font-weight:600}
+.pt-toggle:focus-visible,.pt-more:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+.pt-tree{list-style:none;margin:6px 0 0;padding:0}.pt-k{display:block;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.pt-ask{white-space:pre-wrap;font-size:14px}
+.pt-steps{list-style:none;margin:8px 0 0 6px;padding:0 0 0 14px;border-left:2px solid var(--line)}
+.pt-step,.pt-end{position:relative;padding:8px 0 8px 6px}
+.pt-step::before{content:"";position:absolute;left:-14px;top:20px;width:12px;border-top:2px solid var(--line)}
+.pt-end{margin:0 0 0 6px;padding-left:20px}
+.pt-end::before{content:"";position:absolute;left:0;top:0;width:12px;height:20px;border-left:2px solid var(--line);border-bottom:2px solid var(--line);border-bottom-left-radius:6px}
+.pt-line{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline}.pt-line .t{flex:1 1 180px;min-width:0;overflow-wrap:anywhere}
+.pt-n{display:inline-grid;place-items:center;min-width:22px;height:22px;border-radius:50%;background:var(--bg);border:1px solid var(--line);font-size:12px;font-weight:650;flex:none}
+.pill{display:inline-block;font-size:12px;font-weight:600;border-radius:999px;padding:1px 9px;background:var(--bg);color:var(--muted);border:1px solid var(--line);white-space:nowrap}
+.pill.st-done{background:var(--ok-bg);color:var(--ok);border-color:transparent}
+.pill.st-failed{background:var(--bad-bg);color:var(--bad);border-color:transparent}
+.pill.st-sent_back,.pill.st-waiting_on_owner{background:var(--warn-bg);color:var(--warn);border-color:transparent}
+.pill.st-working,.pill.st-in_review{color:var(--accent);border-color:var(--accent)}
+.pt-meta{overflow-wrap:anywhere}.pt-more{background:none;border:0;color:var(--muted);padding:2px 0;font-size:13px;text-decoration:underline}
 /* Phones: thumb-sized targets, no zoom on focus, what needs you first, dialogs as bottom sheets. */
 @media (max-width:600px){
 body{font-size:16px;-webkit-text-size-adjust:100%}
@@ -74,6 +93,7 @@ textarea,input[type=text],input[type=password],select{font-size:16px;min-height:
 .row{gap:8px}.row>select{flex:1 1 auto}.row>button.primary{flex:1 1 100%}
 .item .s{font-size:14px}.result{max-height:180px}
 .agents{grid-template-columns:1fr}.tiles{grid-template-columns:1fr 1fr}
+.pt-toggle,.pt-more{min-height:44px}.pt-steps{margin-left:2px;padding-left:10px}.pt-step::before{left:-10px;width:8px}.pt-end{margin-left:2px;padding-left:16px}.pt-end::before{width:8px}
 .chip{min-height:40px;padding:8px 14px}
 dialog{width:100%;max-width:100%;max-height:92dvh;margin:auto 0 0;border-radius:18px 18px 0 0}
 .dlg{padding:18px 16px max(18px,env(safe-area-inset-bottom))}
@@ -211,9 +231,13 @@ function askCard() {
 }
 
 async function refresh() {
-  try { data = await api("/v1/observe/home"); }
+  let trees;
+  try { [data, trees] = await Promise.all([api("/v1/observe/home"), api("/v1/observe/plans/trees").catch(() => ({ plans: [] }))]); }
   catch (e) { if (e.status === 401) { location.reload(); } return; }
+  plans = Object.fromEntries((trees.plans || []).map(p => [p.thread_id, p]));
+  const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : null;
   renderBanners(); renderWaiting(); renderProgress(); renderDone(); renderAgents();
+  if (focused) { const b = document.querySelector(`[data-key="${CSS.escape(focused)}"]`); if (b) b.focus(); }  // keep keyboard focus on a toggle across refreshes
 }
 function renderBanners() {
   document.getElementById("banners").replaceChildren(...data.health.map(h =>
@@ -245,22 +269,101 @@ function renderWaiting() {
 }
 async function verdict(id, v, notes) { try { await api(`/v1/observe/threads/${id}/verdict`, "POST", { verdict: v, notes: notes || "" }); } catch (e) { alert(e.message); } refresh(); }
 function renderProgress() {
-  const p = data.in_progress;
+  const p = withoutPlanParts(data.in_progress);
   const box = el("section", { class: "card" }, el("h2", {}, "In progress", p.length ? el("span", { class: "count" }, p.length) : null));
   if (!p.length) box.append(el("div", { class: "empty" }, "No tasks running. Ask your agents for something above."));
   for (const t of p) box.append(el("div", { class: "item" }, el("div", { class: "t" }, t.subject),
-    el("div", { class: "s" }, t.status + " · asked by " + t.from + " · " + t.updated + (t.cost ? " · " + t.cost : ""))));
+    el("div", { class: "s" }, t.status + " · asked by " + t.from + " · " + t.updated + (t.cost ? " · " + t.cost : "")),
+    plans[t.id] ? planTree(plans[t.id], true) : null));
   document.getElementById("progress").replaceChildren(box);
 }
 function renderDone() {
-  const d = data.done;
+  const d = withoutPlanParts(data.done);
   if (!d.length) return document.getElementById("done").replaceChildren();
   const box = el("section", { class: "card" }, el("h2", {}, "Recently finished"),
     data.spend && data.spend.week_usd > 0 ? el("div", { class: "muted small", style: "margin:-6px 0 8px", title: "What your agents reported spending" }, "Spent: " + data.spend.headline) : null);
   for (const t of d) box.append(el("div", { class: "item" },
     el("div", { class: "t" }, (t.ok ? "✓ " : "✗ ") + t.subject), el("div", { class: "s" }, t.status + " · " + t.updated + (t.cost ? " · " + t.cost : "")),
-    t.result ? el("details", {}, el("summary", {}, "Show result"), el("div", { class: "result" }, t.result)) : null));
+    plans[t.id] ? planTree(plans[t.id], false)
+      : t.result ? el("details", {}, el("summary", {}, "Show result"), el("div", { class: "result" }, t.result)) : null));
   document.getElementById("done").replaceChildren(box);
+}
+
+/* ------------------------------------------------------------- plan trees */
+// A request split into steps, shown as a tree: the request at the root, each step with its agent, status,
+// what it waits for, cost so far and last update, then the combined answer. Read-only; nothing here sends.
+let plans = {};
+const treeOpen = new Map();  // toggle key -> open, so a refresh doesn't fold what the owner opened
+function withoutPlanParts(rows) {
+  // A plan's step and merge tasks show inside its tree, so they aren't listed again beside it.
+  const shown = new Set([...data.in_progress, ...data.done].map(t => t.id));
+  const parts = new Set();
+  for (const p of Object.values(plans)) if (shown.has(p.thread_id)) {
+    for (const s of p.steps) if (s.thread_id) parts.add(s.thread_id);
+    if (p.answer.thread_id) parts.add(p.answer.thread_id);
+  }
+  return rows.filter(t => !parts.has(t.id));
+}
+function since(iso) {
+  if (!iso) return "";
+  const s = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000));
+  return s < 60 ? "just now" : s < 3600 ? Math.floor(s / 60) + " min ago" : s < 86400 ? Math.floor(s / 3600) + " h ago" : Math.floor(s / 86400) + " d ago";
+}
+function when(iso) { return iso ? el("time", { datetime: iso, title: new Date(iso).toLocaleString() }, since(iso)) : null; }
+function domId(key) { return "pt-" + key.replace(/[^A-Za-z0-9_-]/g, "-"); }
+// A disclosure button (aria-expanded, aria-controls) that shows and hides region; Enter and Space work as on any button.
+function disclosure(key, openByDefault, showText, hideText, region, cls = "pt-toggle") {
+  const open = treeOpen.has(key) ? treeOpen.get(key) : openByDefault;
+  region.id = domId(key); region.hidden = !open;
+  const b = el("button", { type: "button", class: cls, "aria-expanded": String(open), "aria-controls": region.id, "data-key": key },
+    open ? hideText : showText);
+  b.addEventListener("click", () => {
+    const now = region.hidden;
+    region.hidden = !now; treeOpen.set(key, now);
+    b.setAttribute("aria-expanded", String(now)); b.textContent = now ? hideText : showText;
+  });
+  return b;
+}
+function pill(status, label) { return el("span", { class: "pill st-" + status }, label); }
+function planCounts(p) {
+  const order = ["done", "working", "in_review", "waiting_on_owner", "sent_back", "queued", "paused", "failed", "skipped"];
+  const words = { done: "done", working: "working", in_review: "in review", waiting_on_owner: "waiting on you", sent_back: "sent back",
+    queued: "queued", paused: "paused", failed: "failed", skipped: "skipped" };
+  return order.filter(k => p.counts[k]).map(k => p.counts[k] + " " + words[k]).join(" · ");
+}
+function stepNode(p, s) {
+  const meta = [s.agent ? "Agent: " + s.agent : "No agent yet"];
+  if (s.depends_on.length) meta.push("Needs step " + s.depends_on.join(", "));
+  if (s.cost) meta.push(s.cost);
+  const node = el("li", { class: "pt-step" },
+    el("div", { class: "pt-line" }, el("span", { class: "pt-n", "aria-hidden": "true" }, s.n), el("span", { class: "t" }, s.text), pill(s.status, s.status_label)),
+    el("div", { class: "s" }, s.label),
+    el("div", { class: "s pt-meta" }, meta.join(" · "), s.updated_at ? " · " : null, when(s.updated_at)));
+  if (s.note) {
+    const box = el("div", { class: "result" }, s.note);
+    node.append(disclosure(`step:${p.thread_id}:${s.n}`, false, "Show result", "Hide result", box, "pt-more"), box);
+  }
+  return node;
+}
+function answerNode(p) {
+  const a = p.answer;
+  const node = el("div", { class: "pt-end" }, el("span", { class: "pt-k" }, "Combined answer"),
+    el("div", { class: "pt-line" }, el("span", { class: "t" }, a.label), pill(a.status, a.status_label)),
+    a.agent || a.updated_at ? el("div", { class: "s pt-meta" }, a.agent ? "Agent: " + a.agent : null, a.agent && a.updated_at ? " · " : null, when(a.updated_at)) : null);
+  if (a.text) {
+    const box = el("div", { class: "result" }, a.text);
+    node.append(disclosure(`answer:${p.thread_id}`, p.status === "done", "Show answer", "Hide answer", box, "pt-more"), box);
+  }
+  return node;
+}
+function planTree(p, openByDefault) {
+  const steps = el("ol", { class: "pt-steps", role: "list", "aria-label": "Steps" }, ...p.steps.map(s => stepNode(p, s)));
+  const tree = el("div", {}, el("ul", { class: "pt-tree", role: "list" },
+    el("li", {}, el("span", { class: "pt-k" }, "Request"), el("div", { class: "pt-ask" }, p.request), steps, answerNode(p))));
+  return el("div", { class: "pt", role: "group", "aria-label": "Plan: " + p.subject },
+    el("div", { class: "pt-bar" }, disclosure("tree:" + p.thread_id, openByDefault, `Show ${p.steps.length} steps`, `Hide ${p.steps.length} steps`, tree),
+      el("span", { class: "s" }, planCounts(p) + (p.cost ? " · " + p.cost + " so far" : ""))),
+    tree);
 }
 const KIND_LABEL = { dots: "ChatGPT", muse: "Meta Muse", "claude-code": "Claude Code", "claude-desktop": "Claude Desktop",
   codex: "Codex", "claude-bot": "Claude bot", "openai-bot": "OpenAI bot", a2a: "A2A agent", "remote-mcp": "Cloud agent",

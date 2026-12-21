@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field, field_validator
 from .bus import HUMAN, SYSTEM, Bus, NotFound
 from .guards import GuardError
 from .models import Address, Envelope, EnvelopeIn, Intent, Thread, ThreadState
+from .plan_tree import plan_tree, plan_trees
 from .router import matching_capability
 
 log = logging.getLogger("agentsmessenger.planner")
@@ -396,8 +397,18 @@ def mount_planner(app: FastAPI, bus: Bus, observer_auth: Callable[..., None]) ->
         """Show step outcomes separately from plan outcomes within a bounded thread sample."""
         return planner.reliability(min(500, max(1, limit)))
 
+    @app.get("/v1/observe/plans/trees", dependencies=auth)
+    def list_plan_trees(limit: int = 20) -> dict[str, Any]:
+        """Recent plans as trees (request, steps, merged answer) for the home page. Read-only."""
+        return {"plans": plan_trees(bus, min(50, max(1, limit)))}
+
     @app.get("/v1/observe/plans/{thread_id}", dependencies=auth)
     def get_plan(thread_id: str) -> dict[str, Any]:
         return planner.view(thread_id)
+
+    @app.get("/v1/observe/plans/{thread_id}/tree", dependencies=auth)
+    def get_plan_tree(thread_id: str) -> dict[str, Any]:
+        """One plan as a tree, with each step's agent, status, dependencies, cost and last update. Read-only."""
+        return plan_tree(bus, thread_id)
 
     return planner
