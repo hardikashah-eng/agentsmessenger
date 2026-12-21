@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import secrets
 import sqlite3
 import threading
@@ -11,6 +12,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Iterable
 
+from .caps import ALL as ALL_AGENTS, cost_day
 from .models import AgentCard, AgentRecord, Envelope, EnvelopeIn, MemoryItem, Thread, ThreadState, utcnow
 
 SCHEMA = """
@@ -233,6 +235,50 @@ class Store:
         self._db.executescript(SCHEMA)
         self._db.executescript(CREATE_MARKET)
         self.last_seq = self.max_seq()  # lets streams skip queries when nothing is new
+        self.repair_non_finite_spend()
+
+    # ------------------------------------------------- non-finite spend repair
+    def repair_non_finite_spend(self) -> dict[str, int]:
+        """Before EnvelopeIn refused Infinity, a message could report `cost_usd: Infinity`. Its thread's spend
+        was then saved as null, so the thread and every thread list failed to load, and the sender's daily and
+        overall spend became infinite, so any cost cap refused all later spend. Recount those totals from the
+        finite costs of the stored messages (an infinite cost counts as nothing). Runs when the store opens
+        and is a no-op on a healthy database."""
+        threads = [r[0] for r in self._db.execute("SELECT id FROM threads WHERE json_type(data, '$.spent_usd') = 'null'")]
+        days = [(r[0], r[1]) for r in self._db.execute("SELECT account, day FROM spend_daily WHERE abs(cost_usd) >= 9e999")]
+        agents = [r[0] for r in self._db.execute("SELECT agent_id FROM agent_stats WHERE abs(cost_usd) >= 9e999")]
+        if threads or days or agents:
+            # (thread, sender, day, cost) for each agent message with a finite cost; spend is only counted for agents.
+            costs = []
+            for r in self._db.execute("SELECT thread_id, sender, data FROM messages"):
+                d = json.loads(r[2])
+                cost = d.get("cost_usd")
+                if isinstance(cost, (int, float)) and math.isfinite(cost) and cost > 0:
+                    costs.append((r[0], r[1], d.get("sender_kind"), cost_day(datetime.fromisoformat(d["created_at"])), cost))
+            with self._lock, self._db:
+                for account, day in days:
+                    total = sum(c[4] for c in costs if c[2] == "agent" and c[3] == day and account in (ALL_AGENTS, c[1]))
+                    self._db.execute("UPDATE spend_daily SET cost_usd=? WHERE account=? AND day=?", (round(total, 6), account, day))
+                for agent_id in agents:
+                    total = sum(c[4] for c in costs if c[2] == "agent" and c[1] == agent_id)
+                    self._db.execute("UPDATE agent_stats SET cost_usd=? WHERE agent_id=?", (round(total, 6), agent_id))
+                # A task breakdown's spend is its steps' spend, so recount plain threads first.
+                rows = {tid: json.loads(self._db.execute("SELECT data FROM threads WHERE id=?", (tid,)).fetchone()[0])
+                        for tid in threads}
+                for tid, data in sorted(rows.items(), key=lambda kv: "plan" in (kv[1].get("blackboard") or {})):
+                    plan = (data.get("blackboard") or {}).get("plan")
+                    if isinstance(plan, dict):
+                        parts = [s.get("thread_id") for s in plan.get("steps") or []] + [plan.get("merge_thread")]
+                        spent = sum(self._raw_spent(p) for p in parts if p)
+                    else:
+                        spent = sum(c[4] for c in costs if c[0] == tid)
+                    data["spent_usd"] = round(spent, 6)
+                    self._db.execute("UPDATE threads SET data=? WHERE id=?", (Thread.model_validate(data).model_dump_json(), tid))
+        return {"threads": len(threads), "days": len(days), "agents": len(agents)}
+
+    def _raw_spent(self, thread_id: str) -> float:
+        r = self._db.execute("SELECT json_extract(data, '$.spent_usd') FROM threads WHERE id=?", (thread_id,)).fetchone()
+        return float(r[0]) if r and r[0] is not None else 0.0
 
     # ------------------------------------------------------------- agents
     def register_agent(self, card: AgentCard) -> tuple[AgentRecord, str]:

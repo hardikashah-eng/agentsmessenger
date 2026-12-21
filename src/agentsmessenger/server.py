@@ -28,6 +28,7 @@ from .owner import Owner, mount_owner
 from .plain_ask import mount_plain_ask
 from .planner import mount_planner
 from .remote_mcp import mount_remote_mcp
+from .request_errors import mount_validation_errors
 from .bus import HUMAN, Bus, Forbidden, NotFound
 from .quick_add import mount_quick_add
 from .guards import GuardError
@@ -168,6 +169,8 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
     @app.exception_handler(Forbidden)
     async def _fb(_: Request, e: Forbidden) -> JSONResponse:
         return JSONResponse({"error": "forbidden", "message": str(e)}, status_code=403)
+
+    mount_validation_errors(app)  # a 422 that echoes Infinity or NaN back, instead of a 500
 
     # ------------------------------------------------------------------ auth
     def is_observer(token: str | None) -> bool:

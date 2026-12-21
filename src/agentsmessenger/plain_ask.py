@@ -13,6 +13,7 @@ stays in the task text for the agent to read, and the preview says exactly what 
 
 from __future__ import annotations
 
+import math
 import re
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
@@ -148,7 +149,8 @@ def understand(text: str, agents: list[AgentRecord], now: datetime | None = None
             out["understood"].append({"what": "prefer", "words": m.group(0), "means": label})
             break
     m = BUDGET.search(text)
-    if m and float(m.group(1) or m.group(2)) > 0:
+    # A run of hundreds of digits parses as infinity, which isn't a budget (and envelopes refuse it).
+    if m and 0 < float(m.group(1) or m.group(2)) < math.inf:
         out["budget_usd"] = round(float(m.group(1) or m.group(2)), 2)
         out["understood"].append({"what": "budget", "words": m.group(0).strip(), "means": f"Up to ${out['budget_usd']:.2f}"})
     at, words = _deadline(text, now, zone)
