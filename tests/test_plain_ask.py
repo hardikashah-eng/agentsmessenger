@@ -98,6 +98,19 @@ def test_when_words():
     assert when_words(la + timedelta(days=20), NOW, z) == "Jan 3 5:00 PM"
 
 
+def test_a_small_hour_with_minutes_means_the_afternoon_like_a_bare_one():
+    # NOW is 7:00 AM in Los Angeles. "by 5:30" is 5:30 PM today, as "by 5" is 5 PM, not 5:30 tomorrow morning.
+    assert at("fix it by 5:30")["deadline"] == "2026-12-15T01:30:00+00:00"
+    assert [u["means"] for u in at("fix it by 5:30")["understood"]] == ["Due today 5:30 PM"]
+    assert at("by 7:45")["deadline"] == "2026-12-15T03:45:00+00:00"
+    assert at("by friday 4:30")["deadline"] == "2026-12-19T00:30:00+00:00"
+    # A leading zero is a 24-hour time, and hours from 8 up keep their morning reading.
+    assert at("by 07:30")["deadline"] == "2026-12-14T15:30:00+00:00"
+    assert at("by 05:30")["deadline"] == "2026-12-15T13:30:00+00:00"  # already past: tomorrow morning
+    assert at("by 9:15")["deadline"] == "2026-12-14T17:15:00+00:00"
+    assert at("by 5:30am")["deadline"] == "2026-12-15T13:30:00+00:00"
+
+
 def test_preview_says_who_and_what_without_sending():
     bus, http, agent = make_env()
     agent("cheap-coder", ["code.task"], cost=0.01)
