@@ -201,6 +201,8 @@ class Thread(BaseModel):
     message_count: int = 0
     blackboard: dict[str, Any] = Field(default_factory=dict)
     pause_reason: str | None = None
+    paused_from: ThreadState | None = Field(None, description="state it was in when paused; resuming returns it there "
+                                                                 "if that still holds")
     kind: str | None = Field(None, description="request type the router classified: code, research, writing, ...")
     assigned_to: str | None = Field(None, description="agent the router assigned; only it may claim")
     routing: dict[str, Any] = Field(default_factory=dict, description="router decision, candidates and attempts")
