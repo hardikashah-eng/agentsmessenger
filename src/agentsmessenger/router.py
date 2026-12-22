@@ -448,12 +448,8 @@ class RouterMixin(SignoffMixin):  # pylint: disable=too-few-public-methods  # si
     def parse_verdict(env: Envelope) -> str | None:
         if env.intent == Intent.reject:
             return "reject"
-        raw = str(env.payload.get("verdict") or env.payload.get("decision") or "").lower() or (env.text or "").lower()[:40]
-        if raw.startswith(("approve", "pass", "accept", "lgtm", "yes", "ok")):
-            return "approve"
-        if raw.startswith(("reject", "fail", "deny", "no", "changes")):
-            return "reject"
-        return None
+        # A structured verdict field wins; the reply's text is only read when it is missing.
+        return verdict_from_text(str(env.payload.get("verdict") or env.payload.get("decision") or "") or env.text or "")
 
     def apply_verdict(self, t: Thread, verifier_id: str, verdict: str | None, notes: str, issues: list[Any] | None = None) -> Thread:
         v = t.verification
@@ -631,3 +627,40 @@ class RouterMixin(SignoffMixin):  # pylint: disable=too-few-public-methods  # si
 
 
 __all__ = ["RouterConfig", "RouterMixin", "classify", "reliability"]
+
+
+_APPROVE_WORDS = frozenset({"approve", "approved", "approves", "accept", "accepted", "accepts", "pass", "passed", "passes",
+                            "lgtm"})
+_SOFT_APPROVE_WORDS = frozenset({"yes", "ok", "okay"})
+_REJECT_WORDS = frozenset({"reject", "rejected", "rejects", "fail", "failed", "fails", "failing", "failure", "deny",
+                           "denied", "denies", "no", "nope", "not", "changes"})
+_CONTRAST_WORDS = frozenset({"but", "however", "except"})
+_CLEAN_BILL = re.compile(
+    r"^(?:(?:no|zero) (?:\w+ )?(?:issues?|problems?|bugs?|concerns?|errors?|blockers?|objections?|findings?)"
+    r"|no (?:further )?changes (?:needed|required|requested)"
+    r"|nothing (?:to (?:fix|change|flag)|wrong|blocking)"
+    r"|all good|ship it"
+    r"|(?:(?:the|this|that|it|all|everything|changes?|code|result|output|patch|diff|fix|work)\s)*"
+    r"(?:looks?|seems?|is|are) (?:good|fine|correct|great|right|ok|okay))\b")
+
+
+def verdict_from_text(raw: str) -> str | None:
+    """Read approve or reject from a reviewer's verdict field, or the first line of its reply.
+
+    An explicit verdict word up front (APPROVE, LGTM, pass, reject, fail) decides. A clean-bill
+    phrase ("No issues found", "Changes look good") approves even though it opens with "no" or
+    "changes", as do yes/ok, unless the line is a question or goes on with "but", "however" or
+    "except". Anything else is None, which hands the result to a human instead of guessing.
+    """
+    line = raw.strip().lower().split("\n", 1)[0][:200]
+    words = re.findall(r"[a-z0-9+']+", line)
+    if not words:
+        return None
+    if words[0] in _APPROVE_WORDS:
+        return "approve"
+    if _CLEAN_BILL.match(" ".join(words)) or words[0] in _SOFT_APPROVE_WORDS:
+        hedged = "?" in line or _CONTRAST_WORDS.intersection(words)
+        return None if hedged else "approve"
+    if words[0] in _REJECT_WORDS:
+        return "reject"
+    return None
