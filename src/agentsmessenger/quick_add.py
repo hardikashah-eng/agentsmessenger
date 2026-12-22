@@ -79,6 +79,26 @@ def hosted() -> bool:
     return any(os.environ.get(k) for k in ("AMSG_PUBLIC_URL", "RAILWAY_ENVIRONMENT", "RENDER", "FLY_APP_NAME"))
 
 
+# Cloud metadata and host agents at addresses the general checks below let through: Alibaba Cloud's sits in the
+# carrier-grade NAT range, Azure's host agent on a public address, and AWS's IPv6 one in fd00::/8 (private).
+METADATA_IPS = frozenset(ipaddress.ip_address(a) for a in ("100.100.100.200", "168.63.129.16", "fd00:ec2::254"))
+# Carrier-grade NAT (RFC 6598): neither private nor public, and used for cloud-internal and VPN (e.g. Tailscale) peers.
+SHARED_NET = ipaddress.ip_network("100.64.0.0/10")
+
+
+def _plain_ip(raw: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    """The address a connection really reaches: IPv6 scope dropped, IPv4-mapped IPv6 (::ffff:a.b.c.d) unwrapped."""
+    ip = ipaddress.ip_address(raw.split("%")[0])
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    return ip
+
+
+def _local(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """True for addresses that aren't on the public internet: private, loopback and carrier-grade NAT."""
+    return ip.is_private or ip.is_loopback or ip in SHARED_NET
+
+
 def check_target(url: str, *, allow_private: bool) -> None:
     """Refuse links the server shouldn't read: odd schemes, cloud metadata, and (when hosted) private networks."""
     parts = urlsplit(url)
@@ -90,12 +110,12 @@ def check_target(url: str, *, allow_private: bool) -> None:
     except OSError as e:
         raise NotAllowed(f"Couldn't find {parts.hostname} on the internet.") from e
     for info in infos:
-        ip = ipaddress.ip_address(info[4][0].split("%")[0])
-        if ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved:
+        ip = _plain_ip(info[4][0])
+        if ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved or ip in METADATA_IPS:
             raise NotAllowed("That address isn't one the messenger will read from.")
-        if not allow_private and (ip.is_private or ip.is_loopback):
+        if not allow_private and _local(ip):
             raise NotAllowed("That link points at a private network, which a hosted messenger can't reach safely.")
-        if parts.scheme == "http" and not (ip.is_private or ip.is_loopback):
+        if parts.scheme == "http" and not _local(ip):
             raise NotAllowed("Use https for links on the internet.")
 
 
