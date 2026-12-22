@@ -32,8 +32,10 @@ from typing import TYPE_CHECKING, Any
 from fastapi import FastAPI, Depends
 from pydantic import BaseModel, Field
 
+from .caps import usd
 from .guards import UNTRUSTED_NOTICE, Forbidden, GuardError
 from .models import AgentRecord, Envelope, Intent, Thread, ThreadState, estimate_tokens, utcnow
+from .router import _matching_cap
 
 if TYPE_CHECKING:
     from .bus import Bus
@@ -137,6 +139,16 @@ class HandoffMixin:  # pylint: disable=too-few-public-methods
                 raise GuardError("agent_paused", f"{target.name} is paused", 409)
             if not self.can_take_work(target):
                 raise GuardError("cost_cap_reached", f"{target.name} has reached a cost cap", 409)
+            # The named agent's price for this work, as the router will record it: it has to fit what the agent
+            # has left under its cost caps and what's left of the requester's budget, as a routed pick must.
+            price = self._handoff_price(t, target)
+            if not self.can_take_work(target, price):
+                raise GuardError("cost_cap_reached", f"{target.name}'s price of {usd(price or 0)} is more than it has "
+                                 "left under its cost cap", 409)
+            if t.budget_usd is not None and price is not None and price > t.budget_usd - t.spent_usd + 1e-9:
+                raise GuardError("over_budget", f"{target.name}'s price of {usd(price)} is more than the "
+                                 f"{usd(max(t.budget_usd - t.spent_usd, 0.0))} left of this request's budget; "
+                                 "hand it to another agent or let the router pick", 422)
             if target.id == t.creator:
                 raise GuardError("handoff_to_creator", "the agent that asked for the work can't take it", 422)
         reason = f"{agent.name} handed it off: {_clip(body.summary, 160)}"
@@ -156,6 +168,12 @@ class HandoffMixin:  # pylint: disable=too-few-public-methods
         # else able to take it, the router asks the owner, and the note stays on the thread for whoever is picked.
         self.reroute(self._thread(t.id), reason, to_agent=target)
         return self._thread(t.id)
+
+    def _handoff_price(self, t: Thread, target: AgentRecord) -> float | None:
+        """What the named agent charges for this thread's work: the capability and rate `reroute` will use."""
+        kind = t.kind or "general"
+        cap = t.capability if t.capability in target.capabilities else (_matching_cap(target, kind) or t.capability)
+        return self.rate_for(target, cap, kind)
 
 
 def mount_handoffs(app: FastAPI, bus: "Bus", agent_auth: Any) -> None:
