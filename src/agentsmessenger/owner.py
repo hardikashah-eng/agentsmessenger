@@ -32,6 +32,11 @@ from .store import Store
 COOKIE = "amsg_session"
 SESSION_DAYS = 30
 CLAIM_WINDOW_S = 30 * 60
+FAIL_WINDOW_S = 15 * 60
+MAX_FAILS_PER_ADDRESS = 10
+# The address is read from X-Forwarded-For, which any caller can set, so a per-address limit alone
+# can be dodged by sending a new address with every guess. This cap counts every address together.
+MAX_FAILS_OVERALL = 50
 CSRF_HEADER = "x-amsg"
 
 
@@ -55,6 +60,7 @@ class Owner:
         self.store = store
         self.started = time.monotonic()
         self._fails: dict[str, list[float]] = {}
+        self._all_fails: list[float] = []
         self._lock = threading.Lock()
         saved = store.get_setting("observer_token")
         self.observer_token = observer_token or saved or ("obs_" + secrets.token_urlsafe(24))
@@ -92,16 +98,28 @@ class Owner:
         return hmac.compare_digest(_scrypt(password, blob[:16]), blob[16:])
 
     def throttled(self, who: str) -> bool:
-        """At most 10 wrong passwords per 15 minutes from one address."""
+        """At most 10 wrong passwords per 15 minutes from one address, and 50 from all addresses together."""
         now = time.monotonic()
         with self._lock:
-            recent = [t for t in self._fails.get(who, []) if now - t < 900]
-            self._fails[who] = recent
-            return len(recent) >= 10
+            self._forget_old_fails(now)
+            return len(self._fails.get(who, [])) >= MAX_FAILS_PER_ADDRESS or len(self._all_fails) >= MAX_FAILS_OVERALL
 
     def failed(self, who: str) -> None:
+        now = time.monotonic()
         with self._lock:
-            self._fails.setdefault(who, []).append(time.monotonic())
+            self._fails.setdefault(who, []).append(now)
+            self._all_fails.append(now)
+
+    def _forget_old_fails(self, now: float) -> None:
+        """Drop failures older than the window, and addresses with none left, so made-up addresses don't pile up."""
+        cutoff = now - FAIL_WINDOW_S
+        self._all_fails = [t for t in self._all_fails if t > cutoff]
+        for who in list(self._fails):
+            recent = [t for t in self._fails[who] if t > cutoff]
+            if recent:
+                self._fails[who] = recent
+            else:
+                del self._fails[who]
 
     # ------------------------------------------------------------- sessions
     def _sign(self, payload: str) -> str:
