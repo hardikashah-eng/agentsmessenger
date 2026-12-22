@@ -123,8 +123,12 @@ class CapsMixin:
         return self.guards.config.daily_cap_usd is not None or bool(self.store.settings_with_prefix(PREFIX))
 
     # --------------------------------------------------------------- status
-    def cap_status(self, agent: AgentRecord, now: datetime | None = None) -> dict[str, Any]:
-        """What an agent may still spend, which cap binds, and a plain-language reason when it is capped."""
+    def cap_status(self, agent: AgentRecord, now: datetime | None = None, exact: bool = False) -> dict[str, Any]:
+        """What an agent may still spend, which cap binds, and a plain-language reason when it is capped.
+
+        `left_usd` is rounded to 6 decimals for people and agents to read. Checks that decide whether spend
+        fits pass `exact=True` to get it unrounded: rounding can add or take up to half a millionth of a
+        dollar, enough to let a message take recorded spend past a cap or to refuse one that fits exactly."""
         day = cost_day(now)
         caps = self.agent_caps(agent.id)
         spent_today = self.store.spent_on(agent.id, day)
@@ -151,18 +155,18 @@ class CapsMixin:
                 "daily_usd": caps["daily_usd"], "total_usd": caps["total_usd"],
                 "spent_today_usd": round(spent_today, 6), "spent_total_usd": round(spent_total, 6),
                 "messenger_daily_usd": m_cap, "messenger_spent_today_usd": round(m_spent, 6),
-                "left_usd": None if left is None else round(max(left, 0.0), 6), "limited_by": which,
+                "left_usd": None if left is None else (max(left, 0.0) if exact else round(max(left, 0.0), 6)), "limited_by": which,
                 "capped": capped, "reason": reason}
 
-    def spend_left(self, agent: AgentRecord, now: datetime | None = None) -> float | None:
-        """Dollars the agent may still spend before a cap; None when no cap applies."""
+    def spend_left(self, agent: AgentRecord, now: datetime | None = None, exact: bool = False) -> float | None:
+        """Dollars the agent may still spend before a cap; None when no cap applies. Rounded unless `exact`."""
         if not self._any_caps():
             return None
-        return self.cap_status(agent, now)["left_usd"]
+        return self.cap_status(agent, now, exact)["left_usd"]
 
     def can_take_work(self, agent: AgentRecord, price_usd: float | None = None, now: datetime | None = None) -> bool:
         """False when the agent is at a cap, or its price for this work is more than it has left."""
-        left = self.spend_left(agent, now)
+        left = self.spend_left(agent, now, exact=True)  # the same unrounded value `capped` is decided on
         if left is None:
             return True
         if left <= EPS:
@@ -174,7 +178,7 @@ class CapsMixin:
         """Before a message is stored: refuse it if its cost would take the agent past a cap."""
         if cost_usd <= 0 or not self._any_caps():
             return
-        st = self.cap_status(agent, now)
+        st = self.cap_status(agent, now, exact=True)  # unrounded, so spend can't pass a cap by a rounding step
         if st["left_usd"] is None or cost_usd <= st["left_usd"] + EPS:
             return
         which = st["limited_by"]
