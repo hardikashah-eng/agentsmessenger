@@ -91,7 +91,14 @@ def run_add(a: argparse.Namespace, ask: Callable[[str], str] = input) -> int:  #
     url = (a.public_url or a.url).rstrip("/") if cloud else a.url
     if cloud:
         # A one-time connect link inside the prompt: the agent fetches its own token.
-        code = Client(a.url, token)._req("POST", f"/v1/observe/agents/{name}/pair")["code"]  # pylint: disable=protected-access
+        try:
+            code = Client(a.url, token)._req("POST", f"/v1/observe/agents/{name}/pair")["code"]  # pylint: disable=protected-access
+        except (MessengerError, OSError) as e:
+            # The agent is already registered; say so, so a re-run doesn't hit "name taken" without explanation.
+            print(f"\n{name} is registered, but its connect link could not be made: {e}", file=sys.stderr)
+            print(f"Ask for a new one with POST {a.url.rstrip('/')}/v1/observe/agents/{name}/pair (observer token).",
+                  file=sys.stderr)
+            return 1
         plan = cloud_setup(kind, url=url, name=name, pairing_code=code)
     else:
         plan = setup(kind, url=url, name=name, token=out["token"], private_key=priv, caps=c["capabilities"], agent_card=c)
