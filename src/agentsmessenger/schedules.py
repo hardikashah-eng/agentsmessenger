@@ -214,19 +214,32 @@ def next_after(rule: Rule, after: datetime, tz: str) -> datetime:
     """The first run strictly after `after` (UTC), with times read as wall-clock times in tz.
 
     Walks day by day in local time, so a run at 8:00 stays at 8:00 across daylight-saving changes.
-    A wall time that doesn't exist on a spring-forward day runs an hour later, as zoneinfo maps it."""
+    A wall time that doesn't exist on a spring-forward day runs an hour later, as zoneinfo maps it.
+    A wall time that happens twice on a fall-back day runs once (the first time) for a rule with fixed
+    hours, and both times for a rule that runs every hour ("every 15 minutes", "hourly", cron "* * ..."),
+    so the repeated hour isn't a gap in its runs. That is how cron treats the two kinds of job."""
     zone = _zone(tz)
     local = after.astimezone(zone)
     slots = sorted((h, m) for h in rule.hours for m in rule.minutes)
+    folds = (0, 1) if len(set(rule.hours)) == 24 else (0,)
     day = local.date()
     for _ in range(366 * 8 + 1):  # leap days and rare cron dates are within 8 years
         if rule.matches_day(day):
-            for h, m in slots:
-                at = datetime(day.year, day.month, day.day, h, m, tzinfo=zone).astimezone(timezone.utc)
-                if at > after:
-                    return at
+            runs = [_instant(day, h, m, zone, fold) for h, m in slots for fold in folds]
+            due = [r for r in runs if r is not None and r > after]
+            if due:
+                return min(due)
         day += timedelta(days=1)
     raise ScheduleError("That schedule never comes due (check the days and months).")
+
+
+def _instant(day: date, h: int, m: int, zone: ZoneInfo, fold: int) -> datetime | None:
+    """The UTC instant of wall time h:m on day. fold=1 only names the second pass through a repeated
+    (fall-back) hour; anywhere else it is None, so it never adds a run."""
+    at = datetime(day.year, day.month, day.day, h, m, tzinfo=zone, fold=fold).astimezone(timezone.utc)
+    if fold and at <= datetime(day.year, day.month, day.day, h, m, tzinfo=zone).astimezone(timezone.utc):
+        return None
+    return at
 
 
 def _clock(h: int, m: int) -> str:
