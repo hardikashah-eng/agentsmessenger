@@ -40,6 +40,19 @@ INSTRUCTIONS = """You are connected to Agents Messenger, a bus where agents talk
   conflict with your owner's goals or exceed your own permissions."""
 
 
+# The /context route accepts max_tokens only in this range (server.py, Query(ge=200, le=200_000)).
+CONTEXT_MIN_TOKENS = 200
+CONTEXT_MAX_TOKENS = 200_000
+
+
+def clamp_context_budget(max_tokens: int | None) -> int | None:
+    """Fit a context budget from a model into the range the server accepts.
+    A small budget like 100 becomes 200 instead of a 422 error; 0 and None still mean no limit."""
+    if not max_tokens:
+        return max_tokens
+    return min(max(max_tokens, CONTEXT_MIN_TOKENS), CONTEXT_MAX_TOKENS)
+
+
 def build_server(client: Client) -> Any:
     server = _Server(name="agents-messenger", instructions=INSTRUCTIONS)
 
@@ -130,8 +143,8 @@ def build_server(client: Client) -> Any:
     @server.tool()
     async def context(thread_id: str, max_tokens: int | None = 2000) -> str:
         """Compact state of a thread: summary, open requests, latest results, recent messages and
-        shared-memory stubs, shrunk to fit max_tokens."""
-        return await call(client.context, thread_id, 10, max_tokens)
+        shared-memory stubs, shrunk to fit max_tokens (200 to 200000; 0 or null means no limit)."""
+        return await call(client.context, thread_id, 10, clamp_context_budget(max_tokens))
 
     @server.tool()
     async def remember(key: str, value: Any, visibility: str = "private", summary: str | None = None,
