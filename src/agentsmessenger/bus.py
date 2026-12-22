@@ -114,6 +114,10 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
         if env.idempotency_key:
             prior = self.store.find_idempotent(sender_id, env.idempotency_key)
             if prior:
+                if sender and env.thread_id:  # a reused key must not skip the participant check on the thread it names
+                    named = self._thread(env.thread_id)
+                    if sender.id not in named.participants and not self._can_join(sender, named):
+                        raise Forbidden("not a participant of this thread")
                 return prior
 
         to_agent: AgentRecord | None = None
