@@ -266,7 +266,12 @@ class A2AClient:
         for path in paths:
             r = self._http.get(path, headers=self._headers)
             if r.status_code == 200:
-                card = r.json()
+                try:
+                    card = r.json()
+                except ValueError:  # a 200 that isn't JSON (e.g. a catch-all HTML page) is not a card
+                    continue
+                if not isinstance(card, dict):  # a list, string or number is not a card either
+                    continue
                 self.streaming = (card.get("capabilities") or {}).get("streaming") is True
                 # The operator supplied the RPC URL. Do not follow card-advertised URLs or forward the token.
                 for interface in card.get("supportedInterfaces") or []:
