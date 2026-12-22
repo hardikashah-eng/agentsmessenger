@@ -155,7 +155,7 @@ class Notifier:
 
     @staticmethod
     def _item(t: Thread, kind: str, env: Envelope | None, who: str) -> dict[str, Any]:
-        text = (env.text or json.dumps(env.payload, default=str)) if env else ""
+        text = (env.text or (json.dumps(env.payload, default=str) if env.payload else "")) if env else ""
         return {"key": f"{t.id}:{kind}:{env.seq if env else 0}", "thread_id": t.id, "type": kind, "who": who,
                 "subject": clean(t.subject, 120) or "(untitled)", "text": clean(text),
                 "since": (env.created_at if env else t.updated_at).isoformat()}
