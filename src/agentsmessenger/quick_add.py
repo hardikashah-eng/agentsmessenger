@@ -61,6 +61,7 @@ APPS: list[dict[str, Any]] = [
 ]
 FILLER = {"on", "in", "at", "from", "for", "my", "the", "a", "an", "account", "agent", "add", "connect", "app", "s", "user"}
 MAX_CARD_BYTES = 256_000
+MAX_NAME = 64  # an agent name's length limit (AgentRecord.name; onboard.slug cuts to it)
 # Router work types -> the plain skills on the Add form.
 PLAIN_SKILL = {"code": "coding", "research": "research", "writing": "writing", "summarize": "summarizing",
                "data": "data"}
@@ -143,9 +144,13 @@ def discover(url: str, fetch: Fetch) -> tuple[dict[str, Any], str] | None:
 # ---------------------------------------------------------------- resolving
 
 def _unique(base: str, taken: set[str]) -> str:
-    name, i = onboard.slug(base), 2
+    """base as a name no agent has yet: base, then base-2, base-3, ... A long base is cut short to make room
+    for the number, so a name already at the length limit still gets one instead of repeating forever."""
+    stem = onboard.slug(base)
+    name, i = stem, 2
     while name in taken:
-        name, i = onboard.slug(f"{base}-{i}"), i + 1
+        suffix = f"-{i}"
+        name, i = stem[: MAX_NAME - len(suffix)].rstrip("-.") + suffix, i + 1
     return name
 
 
