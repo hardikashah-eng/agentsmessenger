@@ -303,6 +303,9 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
     @_serialized
     def update_blackboard(self, agent: AgentRecord, thread_id: str, patch: dict[str, Any]) -> Thread:
         t = self._thread(thread_id)
+        if t.state in TERMINAL and agent.id in t.participants:
+            # A finished thread is a record, as for sends; non-participants still get 403 below.
+            raise GuardError("thread_closed", f"thread is {t.state.value}")
         if agent.id not in t.participants:
             raise Forbidden("not a participant of this thread")
         for k, v in patch.items():
