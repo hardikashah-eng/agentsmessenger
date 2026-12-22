@@ -458,8 +458,10 @@ class RouterMixin(SignoffMixin):  # pylint: disable=too-few-public-methods  # si
     def apply_verdict(self, t: Thread, verifier_id: str, verdict: str | None, notes: str, issues: list[Any] | None = None) -> Thread:
         v = t.verification
         worker = v.get("worker")
+        # result_seq: which result this verdict judged, so a later human verdict rates only reviewers of that result.
         v["history"] = [*v.get("history", []), {"round": v.get("round", 0) + 1, "verifier": verifier_id, "verdict": verdict,
-                                                "notes": notes[:2000], "at": utcnow().isoformat()}]
+                                                "result_seq": v.get("result_seq"), "notes": notes[:2000],
+                                                "at": utcnow().isoformat()}]
         names = {a.id: a.name for a in self.store.list_agents()}
         who = names.get(verifier_id, verifier_id)
         if verifier_id != HUMAN:
