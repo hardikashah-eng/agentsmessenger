@@ -323,8 +323,8 @@ class Agent:
         me = self.client.me()
         caps = sorted(set(me["capabilities"]) | set(self.handlers))
         if caps != me["capabilities"]:
-            card = {k: me[k] for k in ("description", "protocols", "vendor", "owner", "cost_hint_usd", "public_key", "a2a_url",
-                                       "rates", "eta_hint_s", "tokens_hint")}
+            # PUT /v1/me replaces the whole card: send back every card field (skills, kind, pickup window...), not a fixed list
+            card = {k: v for k, v in me.items() if k not in ("id", "paused", "registered_at", "last_seen", "name", "capabilities")}
             self._me = self.client.update_card(me["name"], caps, **card)
 
     def run(self, mode: str = "sse") -> None:
