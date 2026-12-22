@@ -31,6 +31,7 @@ HUMAN = "human"
 BUSY_AT = 1         # open tasks (waiting + working) at which an agent counts as busy
 OVERLOADED_AT = 4   # ... and as overloaded
 MAX_SUGGESTIONS = 5
+NEEDS_HELP = ("Stuck", "Overloaded")  # their own waiting work isn't moving: never suggested to take more
 
 
 def _minutes(d: timedelta) -> int:
@@ -160,6 +161,8 @@ class Workload:
                 best = None
                 for cand in rows:
                     a = by_id[cand["id"]]
+                    if cand["status"] in NEEDS_HELP:  # its own waiting work isn't getting done: no room for more
+                        continue
                     if a.id == r["id"] or a.paused or not cand["online"] or a.id == t.creator or a.id in tried:
                         continue
                     if load[a.id] >= BUSY_AT + 1:
@@ -171,9 +174,11 @@ class Workload:
                         best = a
                 if best is None:
                     continue
+                n = load[best.id]
+                room = "is free" if n == 0 else f"has room ({n} open task{'s' if n != 1 else ''})"
                 load[best.id] += 1
                 out.append({"thread_id": t.id, "subject": w["subject"], "from": r["name"], "to": best.name,
-                            "why": f"{r['name']} is {r['status'].lower()} ({r['why']}); {best.name} is free and can do "
+                            "why": f"{r['name']} is {r['status'].lower()} ({r['why']}); {best.name} {room} and can do "
                                    f"{t.kind or 'this'} work"})
                 if len(out) >= MAX_SUGGESTIONS:
                     return out
