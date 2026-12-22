@@ -274,10 +274,12 @@ def mount_oauth(app: FastAPI, bus: Bus, is_observer: Callable[[str | None], bool
     @app.post("/oauth/revoke", include_in_schema=False)
     async def revoke(request: Request) -> Response:
         form = {k: v[0] for k, v in (await _form(request)).items()}
-        if not client_auth(request, form):
+        client = client_auth(request, form)
+        if not client:
             return _err("invalid_client", "unknown client or wrong secret", 401)
-        if form.get("token"):
-            store.oauth_revoke(form["token"])
+        # RFC 7009 section 2.1: an app may revoke only tokens issued to it; another app's token is refused, untouched.
+        if form.get("token") and not store.oauth_revoke(form["token"], client["client_id"]):
+            return _err("unauthorized_client", "this token was issued to another app")
         return Response(status_code=200, headers=NO_STORE)
 
 
