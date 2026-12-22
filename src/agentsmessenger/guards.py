@@ -53,6 +53,7 @@ class Guards:
             raise GuardError("agent_paused", "this agent has been paused by its human observer", 423)
         self._check_rate(sender_id)
         if thread is None:
+            self._check_opening_budget(env)
             return
         if thread.state in TERMINAL:
             raise GuardError("thread_closed", f"thread is {thread.state.value}")
@@ -66,6 +67,17 @@ class Guards:
             raise GuardError(
                 "budget_exceeded",
                 f"thread budget ${thread.budget_usd:.2f} would be exceeded (spent ${thread.spent_usd:.2f})",
+                402,
+            )
+
+    def _check_opening_budget(self, env: EnvelopeIn) -> None:
+        """The envelope that starts a thread is the thread's first spend (the bus adds its cost to the new
+        thread), so it must fit the budget the thread will get, the same rule as for every later envelope."""
+        budget = env.budget_usd if env.budget_usd is not None else self.config.default_thread_budget_usd
+        if budget is not None and env.cost_usd > budget + 1e-9:
+            raise GuardError(
+                "budget_exceeded",
+                f"thread budget ${budget:.2f} would be exceeded by this message's cost (${env.cost_usd:.2f})",
                 402,
             )
 
