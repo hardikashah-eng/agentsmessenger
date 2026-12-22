@@ -367,6 +367,10 @@ class RouterMixin(SignoffMixin):  # pylint: disable=too-few-public-methods  # si
         if t.owner and sender.id != t.owner:
             return  # only the worker's results are reviewed
         if not t.owner:
+            # Posting a result takes unclaimed work only where claiming it could: never while bids are open, and
+            # once the router has given it to an agent, only that agent (not an earlier one, the requester or a bidder).
+            if t.market.get("status") == "open" or (t.assigned_to and sender.id != t.assigned_to):
+                return
             t.owner = sender.id
         v["review_due_at"] = (utcnow() + timedelta(seconds=self.router.review_deadline_s)).isoformat()
         v.pop("handoff_reason", None)
