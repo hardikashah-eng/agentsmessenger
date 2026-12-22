@@ -55,6 +55,9 @@ class Rule(BaseModel):
     days_of_month: list[int] | None = None   # None: any day
     months: list[int] | None = None          # None: any month
     weekdays: list[int] | None = None        # None: any weekday
+    # With both day fields set, cron runs on a day that matches either one, unless one of them was written
+    # starting with "*" (like */2): then the day has to match both. False keeps the "either" reading.
+    days_match_both: bool = False
 
     def matches_day(self, d: date) -> bool:
         months, dom, dow = set(self.months or ()), set(self.days_of_month or ()), set(self.weekdays or ())
@@ -62,7 +65,7 @@ class Rule(BaseModel):
             return False
         dom_ok = not dom or d.day in dom
         dow_ok = not dow or d.weekday() in dow
-        if dom and dow:
+        if dom and dow and not self.days_match_both:
             return dom_ok or dow_ok  # cron's rule: either restriction may match
         return dom_ok and dow_ok
 
@@ -105,8 +108,15 @@ def parse_cron(expr: str) -> Rule:
     dow = _cron_field(parts[4], 0, 7, "day-of-week")
     if dow is not None:  # cron: 0 and 7 are Sunday, 1 is Monday
         dow = sorted({(d - 1) % 7 for d in dow})
+    # Vixie cron: a day field written starting with "*" (*/2, */1) doesn't make the other day field optional.
+    # Then a day must match both fields, and a "*" field that still covers every day means any day.
+    star_day = parts[2].startswith("*") or parts[4].startswith("*")
+    if parts[2].startswith("*") and dom == list(range(1, 32)):
+        dom = None
+    if parts[4].startswith("*") and dow == list(range(7)):
+        dow = None
     rule = Rule(minutes=minute if minute is not None else list(range(60)), hours=hour if hour is not None else list(range(24)),
-                days_of_month=dom, months=month, weekdays=dow)
+                days_of_month=dom, months=month, weekdays=dow, days_match_both=star_day and dom is not None and dow is not None)
     _check_interval(rule)
     return rule
 
@@ -240,6 +250,14 @@ def _every_n_hours(rule: Rule) -> bool:
     return rule.hours == list(range(0, 24, step))
 
 
+def _weekdays_words(weekdays: list[int]) -> str:
+    if set(weekdays) == WEEKDAYS:
+        return "every weekday"
+    if set(weekdays) == WEEKEND:
+        return "every weekend day"
+    return "every " + ", ".join(DAYS[d].capitalize() for d in weekdays)
+
+
 def describe(rule: Rule) -> str:
     """A short plain-language reading of a rule, to show back to the owner."""
     if len(rule.hours) == 24 and rule.weekdays is None and rule.days_of_month is None and rule.months is None:
@@ -249,16 +267,15 @@ def describe(rule: Rule) -> str:
     if _every_n_hours(rule):
         return f"Every {24 // len(rule.hours)} hours"
     times = ", ".join(_clock(h, m) for h in rule.hours for m in rule.minutes)
-    if rule.days_of_month is not None:
-        days = "every month on day " + ", ".join(str(d) for d in rule.days_of_month)
-    elif rule.weekdays is None:
-        days = "every day"
-    elif set(rule.weekdays) == WEEKDAYS:
-        days = "every weekday"
-    elif set(rule.weekdays) == WEEKEND:
-        days = "every weekend day"
+    month_days = None if rule.days_of_month is None else ", ".join(str(d) for d in rule.days_of_month)
+    if rule.weekdays is None:
+        days = "every day" if month_days is None else f"every month on day {month_days}"
     else:
-        days = "every " + ", ".join(DAYS[d].capitalize() for d in rule.weekdays)
+        days = _weekdays_words(rule.weekdays)
+        if month_days is not None and rule.days_match_both:
+            days += f" that falls on day {month_days} of the month"
+        elif month_days is not None:
+            days = f"every month on day {month_days}, and {days}"
     out = f"{days[0].upper()}{days[1:]} at {times}"
     if rule.months is not None:
         out += " in months " + ", ".join(str(m) for m in rule.months)
