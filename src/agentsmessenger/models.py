@@ -210,6 +210,13 @@ class Thread(BaseModel):
     updated_at: datetime
     deadline: datetime | None = None
 
+    @field_validator("deadline")
+    @classmethod
+    def _deadline_utc(cls, v: datetime | None) -> datetime | None:
+        # A request may send a deadline without a timezone; the bus keeps time in UTC, so read it as UTC.
+        # Without this, comparing it with an aware clock (bids, ticks) raises TypeError.
+        return v.replace(tzinfo=timezone.utc) if v is not None and v.tzinfo is None else v
+
 
 class Delivery(BaseModel):
     """An envelope as delivered to a reading agent.
