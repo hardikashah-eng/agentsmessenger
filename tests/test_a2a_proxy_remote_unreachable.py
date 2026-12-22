@@ -8,9 +8,9 @@ import pytest
 
 from agentsmessenger import a2a, cli
 from agentsmessenger import client as client_mod
+from agentsmessenger.a2a import A2AClient
 
 REMOTE = "http://remote.test/a2a"
-REAL_A2A_CLIENT = a2a.A2AClient
 
 
 def _refuse(request: httpx.Request) -> httpx.Response:
@@ -39,7 +39,7 @@ class _NoMessenger:
 ])
 def test_a2a_proxy_reports_an_unreadable_remote_card_without_a_traceback(monkeypatch, capsys, answer, expected):
     def remote_client(url, token=None):
-        return REAL_A2A_CLIENT(url, token, http=httpx.Client(transport=httpx.MockTransport(answer)))
+        return A2AClient(url, token, http=httpx.Client(transport=httpx.MockTransport(answer)))
 
     monkeypatch.setattr(a2a, "A2AClient", remote_client)
     monkeypatch.setattr(client_mod, "Client", _NoMessenger)
