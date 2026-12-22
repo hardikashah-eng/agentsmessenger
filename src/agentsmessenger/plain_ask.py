@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
+from .caps import usd
 from .guards import GuardError, NotFound
 from .models import Address, AgentRecord, EnvelopeIn, Intent, utcnow
 from .router import _is_review_cap, _matching_cap, classify
@@ -158,11 +159,24 @@ def understand(text: str, agents: list[AgentRecord], now: datetime | None = None
     return out
 
 
+def _check_caps(bus: "Bus", agent: AgentRecord, price: float | None) -> None:
+    """A named agent at a cost cap, or whose price is more than it has left under one, can't be given the work:
+    the router never offers it work, it can't claim, and the observer's Assign refuses it the same way."""
+    if bus.can_take_work(agent, price):
+        return
+    st = bus.cap_status(agent)
+    if st["capped"]:
+        raise GuardError("cost_cap_reached", st["reason"] + ".", 409)
+    raise GuardError("cost_cap_reached", f"{agent.name}'s price of {usd(price or 0)} is more than the "
+                     f"{usd(st['left_usd'] or 0)} it has left under its cost cap; raise its cap or pick another agent", 409)
+
+
 def _direct_plan(bus: "Bus", agent: AgentRecord, text: str, prefer: str | None, budget: float | None) -> dict[str, Any]:
     kind = classify(None, {}, text, None)
     cap = _matching_cap(agent, kind) or next((c for c in agent.capabilities if not _is_review_cap(c)), None) or "general"
     offer = {"agent": agent, "capability": cap, "exact": True, "price_usd": bus.rate_for(agent, cap, kind),
              "eta_s": agent.eta_hint_s, "tokens_est": agent.tokens_hint}
+    _check_caps(bus, agent, offer["price_usd"])
     ranked = bus.rank_workers([offer], kind, prefer or bus.router.strategy, budget, explore=False)
     if not ranked:
         raise GuardError("over_budget", f"{agent.name}'s price is over the budget you gave", 409)
