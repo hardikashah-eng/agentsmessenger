@@ -19,6 +19,7 @@ The inbound API remains protocol 0.3 without streaming; push is not supported.
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 import uuid
 from collections.abc import Iterator
@@ -200,6 +201,7 @@ async def _message_send(bus: Bus, caller: AgentRecord, target: AgentRecord, para
     msg = params["message"]
     payload, text, artifacts = parts_to_content(msg.get("parts", []))
     cfg = params.get("configuration") or {}
+    wait_s = blocking_wait_seconds(cfg)  # Checked before sending, so a refused wait sends nothing.
     task_id = msg.get("taskId")
     if task_id:
         t = bus.get_thread(task_id)
@@ -213,14 +215,38 @@ async def _message_send(bus: Bus, caller: AgentRecord, target: AgentRecord, para
         )
         stored = bus.send(caller, env, transport="a2a")
         task_id = stored.thread_id
-    if cfg.get("blocking"):
-        deadline = time.monotonic() + float(cfg.get("timeoutSeconds", 30))
+    if wait_s:
+        deadline = time.monotonic() + wait_s
         while time.monotonic() < deadline:
             t = bus.get_thread(task_id)
             if t.state in TERMINAL or t.state == ThreadState.waiting_human:
                 break
             await asyncio.sleep(0.2)
     return thread_to_task(bus, bus.get_thread(task_id), int(cfg.get("historyLength", 20)))
+
+
+# A blocking message/send holds its HTTP request open for at most this long, like GET /v1/inbox?wait=.
+MAX_BLOCKING_WAIT_S = 30.0
+
+
+def blocking_wait_seconds(cfg: dict[str, Any]) -> float:
+    """How long a message/send with these configuration params waits for the task to settle: 0 when not blocking.
+
+    timeoutSeconds defaults to and is capped at MAX_BLOCKING_WAIT_S. NaN, infinite, negative and
+    non-numeric values raise ValueError, which the RPC answers as invalid params (-32602).
+    """
+    if not cfg.get("blocking"):
+        return 0.0
+    raw = cfg.get("timeoutSeconds", MAX_BLOCKING_WAIT_S)
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        raise ValueError("configuration.timeoutSeconds must be a number of seconds")
+    try:
+        wait_s = float(raw)
+    except (OverflowError, ValueError) as e:  # a huge int, or a string that isn't a number
+        raise ValueError("configuration.timeoutSeconds must be a finite number of seconds") from e
+    if not math.isfinite(wait_s) or wait_s < 0:
+        raise ValueError("configuration.timeoutSeconds must be a finite number of seconds, 0 or more")
+    return min(wait_s, MAX_BLOCKING_WAIT_S)
 
 
 def _participant(bus: Bus, caller: AgentRecord, task_id: str) -> Thread:
