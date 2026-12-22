@@ -9,7 +9,9 @@ Rules, chosen so the owner hears about everything once and is never spammed:
 - one digest for everything new, sent once the oldest new item has waited `batch_s`;
 - one reminder per item still waiting after `remind_after_s`;
 - nothing during quiet hours (in the owner's time zone), and at most `max_per_hour` digests;
-- a failed send is retried on the next run; items are only marked sent after the transport succeeds.
+- a failed send is retried on the next run; items are only marked sent after a transport succeeds;
+- channels are delivered one by one: if email goes out and push fails, the items count as sent, the email is never
+  sent again, and only push is retried (at most `CHANNEL_RETRIES` times, within the hour, while the items still wait).
 """
 
 from __future__ import annotations
@@ -38,11 +40,22 @@ log = logging.getLogger("agentsmessenger.notify")
 PREFS_KEY, STATE_KEY, OUTBOX_KEY = "notify:prefs", "notify:state", "notify:outbox"
 OUTBOX_KEEP = 50
 PREVIEW_CHARS = 280
+CHANNEL_RETRIES = 5     # how many more times one failed channel of a digest is tried, one try per run
+CHANNEL_RETRY_FOR = timedelta(hours=1)
 PUSH_MAX_BYTES = 3000   # Web Push payloads must stay under 4 KB after encryption overhead
 EMAIL_RE = re.compile(r"^[^@\s<>,;]+@[^@\s<>,;]+\.[A-Za-z]{2,}$")
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]")  # control and bidi-override characters
 
 Transport = Callable[[dict[str, Any]], None]
+
+
+class DeliveryError(Exception):
+    """Some channels of a digest failed. `delivered` lists the ones that went out before or after the failure."""
+
+    def __init__(self, delivered: list[str], failed: dict[str, str]) -> None:
+        super().__init__("; ".join(f"{ch}: {err}" for ch, err in failed.items()))
+        self.delivered = delivered
+        self.failed = failed
 
 
 class NotifyPrefs(BaseModel):
@@ -127,6 +140,7 @@ class Notifier:
         for k in ("first_seen", "sent", "reminded"):
             state.setdefault(k, {})
         state.setdefault("digests", [])
+        state.setdefault("retry", {})
         return state
 
     def _save_state(self, state: dict[str, Any]) -> None:
@@ -183,11 +197,14 @@ class Notifier:
         for i in items:  # when it started waiting (never later than now, whatever the clocks say)
             state["first_seen"].setdefault(i["key"], min(datetime.fromisoformat(i["since"]), now).isoformat())
         state["digests"] = [d for d in state["digests"] if now - datetime.fromisoformat(d) < timedelta(hours=1)]
+        retried = self._retry_channels(prefs, state, live, now)
 
         new = [i for i in items if i["key"] not in state["sent"]]
         due_reminders = [i for i in items if i["key"] in state["sent"] and i["key"] not in state["reminded"]
                          and now - datetime.fromisoformat(state["sent"][i["key"]]) >= timedelta(seconds=prefs.remind_after_s)]
         outcome: dict[str, Any] = {"sent": False, "new": len(new), "reminders": len(due_reminders), "waiting": len(items)}
+        if retried:
+            outcome["retried"] = retried
         reason = None
         if not prefs.enabled or not (prefs.email or prefs.push):
             reason = "off"
@@ -205,19 +222,45 @@ class Notifier:
             return {**outcome, "reason": reason}
 
         digest = self.digest(new, due_reminders, len(items), now)
-        try:
-            delivered = self.deliver(prefs, digest)
-        except Exception as e:  # pylint: disable=broad-exception-caught  # retried on the next run
-            log.warning("notification transport failed: %s", e)
+        delivered, failed = self._deliver_each(prefs, digest)
+        if not delivered:  # nothing reached the owner: the whole digest is retried on the next run
+            log.warning("notification transport failed: %s", "; ".join(f"{c}: {e}" for c, e in failed.items()))
             self._save_state(state)
-            return {**outcome, "reason": "transport_failed", "error": str(e)[:200]}
+            return {**outcome, "reason": "transport_failed", "error": "; ".join(failed.values())[:200]}
+        for ch in failed:  # the owner already has it on another channel: retry only the channel that failed
+            state["retry"][ch] = {"digest": digest, "tries": 0, "since": now.isoformat()}
         for i in new:
             state["sent"][i["key"]] = now.isoformat()
         for i in due_reminders:
             state["reminded"][i["key"]] = now.isoformat()
         state["digests"].append(now.isoformat())
         self._save_state(state)
+        if failed:
+            log.warning("notification channel failed, will retry it alone: %s", "; ".join(f"{c}: {e}" for c, e in failed.items()))
+            return {**outcome, "sent": True, "reason": "partly_sent", "channels": delivered,
+                    "failed": {c: e[:200] for c, e in failed.items()}, "digest": digest}
         return {**outcome, "sent": True, "reason": "sent", "channels": delivered, "digest": digest}
+
+    def _retry_channels(self, prefs: NotifyPrefs, state: dict[str, Any], live: set[str], now: datetime) -> list[str]:
+        """Try again, once per run, each channel that failed while another channel of its digest went out."""
+        done = []
+        for ch, entry in list(state["retry"].items()):
+            keys = {i["key"] for i in entry["digest"]["items"]}
+            wanted = prefs.enabled and (prefs.email if ch == "email" else prefs.push)
+            if not wanted or not keys & live or entry["tries"] >= CHANNEL_RETRIES \
+                    or now - datetime.fromisoformat(entry["since"]) >= CHANNEL_RETRY_FOR:
+                del state["retry"][ch]  # turned off, answered, or tried enough: give up on this one
+                continue
+            if in_quiet_hours(prefs, now):
+                continue
+            entry["tries"] += 1
+            sent, failed = self._deliver_each(prefs, entry["digest"], [ch])
+            if sent:
+                del state["retry"][ch]
+                done.append(ch)
+            else:
+                entry["error"] = failed[ch][:200]
+        return done
 
     # ------------------------------------------------------------- render
     def digest(self, new: list[dict[str, Any]], reminders: list[dict[str, Any]], waiting: int,
@@ -273,16 +316,35 @@ class Notifier:
 
     # ------------------------------------------------------------ deliver
     def deliver(self, prefs: NotifyPrefs, d: dict[str, Any]) -> list[str]:
-        out = []
-        if prefs.email:
+        """Send a digest on every configured channel. Raises DeliveryError, after trying them all, if any failed."""
+        delivered, failed = self._deliver_each(prefs, d)
+        if failed:
+            raise DeliveryError(delivered, failed)
+        return delivered
+
+    def _deliver_each(self, prefs: NotifyPrefs, d: dict[str, Any],
+                      channels: list[str] | None = None) -> tuple[list[str], dict[str, str]]:
+        """Try each channel on its own, so one failing never hides whether the others went out."""
+        delivered: list[str] = []
+        failed: dict[str, str] = {}
+        for ch in channels or ["email", "push"]:
+            if (ch == "email" and not prefs.email) or (ch == "push" and not prefs.push):
+                continue
+            try:
+                self._send_one(ch, prefs, d)
+            except Exception as e:  # pylint: disable=broad-exception-caught  # any transport error; retried later
+                failed[ch] = str(e) or type(e).__name__
+            else:
+                delivered.append(ch)
+        return delivered, failed
+
+    def _send_one(self, channel: str, prefs: NotifyPrefs, d: dict[str, Any]) -> None:
+        if channel == "email":
             msg = self.render_email(prefs, d)
             self.transports["email"]({"channel": "email", "to": prefs.email, "subject": str(msg["Subject"]),
                                       "message": msg.as_string(), "id": d["id"]})
-            out.append("email")
-        if prefs.push:
+        else:
             self.transports["push"]({"channel": "push", "to": "owner", "payload": self.render_push(d), "id": d["id"]})
-            out.append("push")
-        return out
 
     def _to_outbox(self, message: dict[str, Any]) -> None:
         box = self.outbox()

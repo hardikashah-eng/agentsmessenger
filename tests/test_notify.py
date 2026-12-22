@@ -147,14 +147,14 @@ def test_failed_transport_is_retried(env):
 
     def flaky(msg):
         calls.append(msg)
-        if len(calls) == 1:
+        if len(calls) <= 2:  # both channels fail on the first run
             raise OSError("smtp down")
-    n.transports = {"email": flaky, "push": lambda m: None}
+    n.transports = {"email": flaky, "push": flaky}
     ask(bus, writer, "launch email")
     clock.advance(seconds=61)
     out = n.run()
     assert out["reason"] == "transport_failed" and "smtp down" in out["error"]
-    assert n.run()["sent"] and len(calls) == 2
+    assert n.run()["sent"] and len(calls) == 4
 
 
 def test_off_or_no_channel(env):
