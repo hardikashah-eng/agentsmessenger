@@ -251,6 +251,13 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
             raise Forbidden("only the thread's owner or creator can change its state")
         if agent is not None and state == ThreadState.paused:
             raise Forbidden("only the human observer can pause a thread")
+        if agent is not None and agent.paused:  # as for its sends, claims and bids
+            raise GuardError("agent_paused", "this agent has been paused by its human observer", 423)
+        if agent is not None and t.state == ThreadState.paused and \
+                not (state == ThreadState.failed and agent.id == t.creator and agent.id != t.owner):
+            # Only the observer lifts a pause (theirs or the loop guard's). The asker may still withdraw its
+            # request (A2A tasks/cancel), which ends the work rather than restarting it.
+            raise GuardError("thread_paused", f"thread is paused: {t.pause_reason or 'by observer'}", 423)
         if state == t.state:
             return t
         if state == ThreadState.verifying and agent is not None:
