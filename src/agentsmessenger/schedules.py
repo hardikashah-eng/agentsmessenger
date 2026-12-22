@@ -371,11 +371,31 @@ class Scheduler:
             for s in self.schedules():
                 if s.paused or s.next_run_at is None or s.next_run_at > now:
                     continue
-                s = self._fire(s, s.next_run_at)
-                s.next_run_at = next_after(s.rule, now, s.tz)
-                self._save(s)
+                try:
+                    s = self._fire(s, s.next_run_at)
+                    s.next_run_at = next_after(s.rule, now, s.tz)
+                    self._save(s)
+                except Exception:  # pylint: disable=broad-exception-caught  # one bad schedule must not hold up the rest
+                    log.exception("schedule %s failed; recording the error and moving on", s.id)
+                    self._record_failure(s, now)
+                    continue
                 fired.append(s.id)
         return fired
+
+    def _record_failure(self, s: Schedule, now: datetime) -> None:
+        """Mark a run that failed unexpectedly and move the schedule past it, so it isn't retried on every tick."""
+        s.last_status = "error"
+        s.last_error = "This run failed unexpectedly (the server log has the details). It will try again at its next run."
+        try:
+            s.next_run_at = next_after(s.rule, now, s.tz)
+        except Exception:  # pylint: disable=broad-exception-caught  # e.g. a time zone this host no longer knows
+            s.paused, s.next_run_at = True, None
+            s.last_error = ("Couldn't work out when this schedule runs next, so it was paused. "
+                            "Check its time zone, then resume it or create it again.")
+        try:
+            self._save(s)
+        except Exception:  # pylint: disable=broad-exception-caught  # nothing more to do; the next tick tries again
+            log.exception("could not record the failure of schedule %s", s.id)
 
     def safe_tick(self) -> None:
         try:
