@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from .store import Store
 
 MAX_ITEMS_PER_AGENT = 1000
+MAX_INDEX_DIGITS = 18  # far beyond any list that fits MAX_MEMORY_BYTES
 
 
 def auto_summary(value: Any) -> str:
@@ -45,14 +46,28 @@ def auto_summary(value: Any) -> str:
     return json.dumps(value)[:160]
 
 
+def _list_index(part: str) -> int | None:
+    """A path segment as a list index: ASCII digits with at most one leading '-', else None.
+
+    str.isdigit() also accepts superscripts ('²') and other scripts' digits, and lstrip("-") lets '--1'
+    through; int() rejects both, and current Pythons reject more than 4300 digits too, which made a
+    bad path a 500 instead of a 404. No stored list (MAX_MEMORY_BYTES) is long enough for a longer index.
+    """
+    digits = part[1:] if part.startswith("-") else part
+    if digits.isascii() and digits.isdigit() and len(digits) <= MAX_INDEX_DIGITS:
+        return int(part)
+    return None
+
+
 def select_path(value: Any, path: str) -> Any:
-    """Dotted path into a JSON value: 'findings.0.title'."""
+    """Dotted path into a JSON value: 'findings.0.title'. A negative list index counts from the end."""
     cur = value
     for part in path.split("."):
+        index = _list_index(part) if isinstance(cur, list) else None
         if isinstance(cur, dict) and part in cur:
             cur = cur[part]
-        elif isinstance(cur, list) and part.lstrip("-").isdigit() and -len(cur) <= int(part) < len(cur):
-            cur = cur[int(part)]
+        elif index is not None and -len(cur) <= index < len(cur):
+            cur = cur[index]
         else:
             raise GuardError("bad_path", f"path {path!r} not found in value", 404)
     return cur
