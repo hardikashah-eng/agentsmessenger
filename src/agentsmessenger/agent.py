@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -74,6 +75,26 @@ class Verdict:
 
 class HumanDeclined(Exception):
     pass
+
+
+_YES_WORDS = frozenset({"y", "ya", "yea", "yeah", "yep", "yup", "yes", "ok", "okay", "go", "approve", "approved"})
+_NO_WORDS = frozenset({"n", "no", "nope", "nah", "not", "never", "dont", "stop", "cancel", "wait", "hold",
+                       "decline", "declined", "deny", "denied", "reject", "rejected"})
+
+
+def is_yes(answer: str) -> bool:
+    """Whether a human's free-text answer to a yes/no question is a yes.
+
+    Reads words, not prefixes: the first word must be a yes word ("yes", "ok", "go ahead",
+    "approve") and no word may negate it ("ok, but don't", "yes, wait"). So "you'd better not",
+    "good grief, no" and "okay no" are not a yes. When in doubt it says no, because confirm()
+    guards steps such as payments that are hard to undo."""
+    words = re.findall(r"[a-z]+(?:'[a-z]+)*", answer.lower().replace("\u2019", "'"))
+    if not words or words[0] not in _YES_WORDS:
+        return False
+    if words[0] == "go" and words[1:2] not in ([], ["ahead"], ["for"], ["on"]):
+        return False  # "go ahead" is a yes; "go away" is not
+    return not any(w in _NO_WORDS or w.endswith("n't") for w in words)
 
 
 class Task:
@@ -136,7 +157,7 @@ class Task:
 
     def confirm(self, question: str, timeout: float = 3600, **payload: Any) -> bool:
         answer = self.ask_human(question + " (yes/no)", timeout, **payload).strip().lower()
-        return answer.startswith(("y", "approve", "ok", "go"))
+        return is_yes(answer)
 
 
 Handler = Callable[[dict[str, Any], Task], "dict[str, Any] | Result | str | None"]
