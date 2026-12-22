@@ -28,7 +28,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from .signoff import SignoffMixin
-from .guards import Forbidden, GuardError, NotFound
+from .guards import Forbidden, GuardError, Guards, NotFound
 from .models import (AgentRecord, Envelope, EnvelopeIn, Intent, SkillCard, Thread, ThreadState, TERMINAL, estimate_tokens,
                      utcnow)
 
@@ -140,6 +140,7 @@ class RouterMixin(SignoffMixin):  # pylint: disable=too-few-public-methods  # si
     store: "Store"
     router: RouterConfig
     market: "MarketConfig"
+    guards: Guards
 
     # Provided by Bus.
     def _thread(self, thread_id: str) -> Thread:
@@ -219,8 +220,10 @@ class RouterMixin(SignoffMixin):  # pylint: disable=too-few-public-methods  # si
             return None
         kind = classify(env.to.capability, env.payload, env.text, env.subject)
         mode = env.bidding or self.market.mode
+        # Rank against the budget the new thread will actually get: with none given, that is the default thread budget.
+        budget = env.budget_usd if env.budget_usd is not None else self.guards.config.default_thread_budget_usd
         ranked = self.rank_workers(self._offers(env.to.capability, kind, {sender_id}), kind,
-                                   env.prefer or self.router.strategy, env.budget_usd, explore=mode == "instant")
+                                   env.prefer or self.router.strategy, budget, explore=mode == "instant")
         if not ranked:
             capped = self.capped_out_reason(self._offers(env.to.capability, kind, {sender_id}, include_capped=True))
             if capped:
