@@ -89,6 +89,12 @@ def _dur(seconds: float) -> str:
     return f"{seconds}s" if seconds < 120 else f"{seconds // 60}m{seconds % 60:02d}s"
 
 
+def _same_result(seq: int | None, judged: int | None) -> bool:
+    """Whether an earlier verdict judged the result a human just decided. Verdicts saved before result_seq was
+    recorded (either side None) are taken as the same result, as before."""
+    return seq is None or judged is None or seq == judged
+
+
 class MarketMixin:  # pylint: disable=too-few-public-methods
     store: "Store"
     market: MarketConfig
@@ -335,10 +341,12 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
             self.check_delivery(t, worker, kind)
         else:
             self.store.update_reputation(worker, kind, "worker", bad=w, decay=d, rejected=1)
-        # Reviewers: a human verdict tells us whether the last agent reviewer got it right.
+        # Reviewers: a human verdict tells us whether the last agent reviewer of the same result got it right.
         if reviewer == HUMAN:
-            last = next((h for h in reversed(t.verification.get("history", [])[:-1])
-                         if h["verifier"] != HUMAN and h.get("verdict")), None)
+            history = t.verification.get("history", [])
+            judged = history[-1].get("result_seq") if history else None
+            last = next((h for h in reversed(history[:-1]) if h["verifier"] != HUMAN and h.get("verdict")
+                         and _same_result(h.get("result_seq"), judged)), None)
             if last:
                 agreed = last["verdict"] == verdict
                 self.store.update_reputation(last["verifier"], kind, "reviewer", good=1.0 if agreed else 0.0,
