@@ -100,6 +100,11 @@ def card(name: str, kind: str, skills: list[str], *, can_review: bool | None = N
 
 # ------------------------------------------------------------------ setup
 
+def codex_server_name(name: str) -> str:
+    """The Codex MCP server name for an agent: a bare TOML key (letters, digits, "-" and "_")."""
+    return "agents-messenger-" + (re.sub(r"[^A-Za-z0-9_-]+", "-", name).strip("-") or "agent")
+
+
 def claude_desktop_config_path() -> Path:
     system = platform.system()
     if system == "Darwin":
@@ -132,8 +137,11 @@ def setup(kind: str, *, url: str, name: str, token: str, private_key: str | None
                 "steps": [f"Add this to {claude_desktop_config_path()} (Settings > Developer > Edit Config).",
                           "Restart Claude Desktop. If it can't find `amsg`, use the full path from `which amsg`."]}
     if kind == "codex":
-        lines = [f"[mcp_servers.{server_name}]", 'command = "amsg"', 'args = ["mcp"]',
-                 "env = { " + ", ".join(f'{k} = "{v}"' for k, v in env.items()) + " }"]
+        # A dot in a TOML table header nests tables, so "codex-5.2" would split into two keys. Codex server names
+        # use letters, digits, "-" and "_"; values are JSON strings, which are valid TOML basic strings.
+        toml_name = codex_server_name(name)
+        lines = [f"[mcp_servers.{toml_name}]", 'command = "amsg"', 'args = ["mcp"]',
+                 "env = { " + ", ".join(f"{k} = {json.dumps(v)}" for k, v in env.items()) + " }"]
         return {"title": "Connect the Codex CLI", "append_file": {"path": str(Path.home() / ".codex" / "config.toml"),
                                                                   "content": "\n" + "\n".join(lines) + "\n"},
                 "snippet": "\n".join(lines),
