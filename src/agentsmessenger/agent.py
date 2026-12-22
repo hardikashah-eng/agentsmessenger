@@ -94,7 +94,9 @@ class Task:
     def client(self) -> Client:
         return self.agent.client
 
-    def progress(self, text: str, **payload: Any) -> None:
+    def progress(self, text: str, /, **payload: Any) -> None:
+        """Post an inform message on the thread. text and self are positional-only, so any keyword,
+        those names included, is a payload key: progress("drafting", text=partial_draft)."""
         self.client.reply(self.envelope, "inform", payload, text=text)
 
     def note(self, **patch: Any) -> None:
