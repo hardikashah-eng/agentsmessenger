@@ -38,7 +38,11 @@ DONE, FAILED, SKIPPED, NO_AGENT, WAITING, SENT = "done", "failed", "skipped", "n
 FINISHED = {DONE, FAILED, SKIPPED, NO_AGENT}
 
 ITEM = re.compile(r"^\s*(?:\(?\d{1,2}[.):]|[-*•]|step\s+\d{1,2}\s*[:.)-])\s+(.+?)\s*$", re.IGNORECASE)
-THEN = re.compile(r"(?:[,.;]\s*|\s+)(?:and\s+)?(?:then|after that|afterwards|finally|next)\b[,:]?\s+", re.IGNORECASE)
+# "then" and "after that" join steps on their own ("find it then fix it"). "afterwards", "finally" and "next"
+# do only after a clause break (a comma, period or semicolon, or "and"): mid-sentence they are ordinary words,
+# as in "the next quarter", "we finally shipped" or "what happened afterwards in the story".
+THEN = re.compile(r"(?:[,.;]\s*|\s+)(?:and\s+)?(?:then|after that)\b[,:]?\s+"
+                  r"|(?:[,.;]\s*(?:and\s+)?|\s+and\s+)(?:afterwards|finally|next)\b[,:]?\s+", re.IGNORECASE)
 ORDER_HINT = re.compile(r"\b(in order|step by step|one after another|then|after that|using (?:the|those|these) results?)\b",
                         re.IGNORECASE)
 
