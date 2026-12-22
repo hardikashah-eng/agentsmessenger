@@ -279,7 +279,8 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
     # --------------------------------------------------------------- threads
     @app.get("/v1/threads/{thread_id}", response_model=Thread)
     def get_thread(thread_id: str, who: AgentRecord | None = Depends(any_auth)) -> Thread:
-        return bus.redact(bus.get_thread(thread_id), who.id if who else None)
+        """Thread state for any agent; its work (subject, blackboard, routing, ...) only for readers."""
+        return bus.thread_view(who, thread_id)
 
     @app.get("/v1/threads/{thread_id}/messages", response_model=list[Delivery])
     def thread_messages(thread_id: str, after: int = 0, who: AgentRecord | None = Depends(any_auth)) -> list[Delivery]:
