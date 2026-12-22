@@ -314,6 +314,37 @@ def bot_script(kind: str, name: str, url: str, caps: list[str], agent_card: dict
                        cost=agent_card.get("cost_hint_usd"))
 
 
+_TOML_HEADER = re.compile(r"^\s*\[\[?\s*([^\[\]]+?)\s*\]\]?\s*(#.*)?$")
+
+
+def _toml_table(line: str) -> str | None:
+    """The table name a TOML header line opens ("mcp_servers.x" for "[mcp_servers.x]"), else None."""
+    m = _TOML_HEADER.match(line)
+    return re.sub(r"\s*\.\s*", ".", m.group(1)) if m else None
+
+
+def _drop_toml_tables(text: str, names: set[str]) -> tuple[str, bool]:
+    """Remove the tables named in `names` (and their sub-tables) from TOML text. Returns (text, removed any)."""
+    out: list[str] = []
+    dropping = removed = False
+    for line in text.splitlines(keepends=True):
+        table = _toml_table(line)
+        if table is not None:
+            dropping = any(table == n or table.startswith(n + ".") for n in names)
+            if dropping:
+                removed = True
+                while out and not out[-1].strip():  # the blank line that separated the old block
+                    out.pop()
+        if not dropping:
+            out.append(line)
+    kept = "".join(out)
+    if not kept.strip():
+        return "", removed
+    if removed and not kept.endswith("\n"):
+        kept += "\n"
+    return kept, removed
+
+
 def apply(plan: dict[str, Any]) -> list[str]:
     """Write the files a setup plan describes (used by `amsg add`). Returns what changed."""
     done = []
@@ -332,10 +363,21 @@ def apply(plan: dict[str, Any]) -> list[str]:
         done.append(f"updated {p}" + (" (backup: .bak)" if p.with_suffix(p.suffix + ".bak").exists() else ""))
     if "append_file" in plan:
         p = Path(plan["append_file"]["path"])
+        content = plan["append_file"]["content"]
         p.parent.mkdir(parents=True, exist_ok=True)
-        with p.open("a", encoding="utf-8") as f:
-            f.write(plan["append_file"]["content"])
-        done.append(f"appended to {p}")
+        # Adding the same agent again must replace its TOML table, not repeat it: TOML rejects a table defined
+        # twice, and then the whole file (every other MCP server in it too) stops loading.
+        tables = {t for t in map(_toml_table, content.splitlines()) if t} if p.suffix == ".toml" else set()
+        old = p.read_text(encoding="utf-8") if p.exists() and tables else ""
+        kept, replaced = _drop_toml_tables(old, tables)
+        if replaced:
+            p.with_suffix(p.suffix + ".bak").write_text(old, encoding="utf-8")
+            p.write_text(kept + content, encoding="utf-8")
+            done.append(f"replaced the old entry in {p} (backup: .bak)")
+        else:
+            with p.open("a", encoding="utf-8") as f:
+                f.write(content)
+            done.append(f"appended to {p}")
     if "write_file" in plan:
         p = Path(plan["write_file"]["path"])
         p.parent.mkdir(parents=True, exist_ok=True)
