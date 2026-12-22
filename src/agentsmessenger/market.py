@@ -44,6 +44,7 @@ if TYPE_CHECKING:
     from .store import Store
 
 HUMAN = "human"
+CLOSED = (ThreadState.done, ThreadState.failed)  # a request in these states takes no bids and is never awarded
 KIND_LABELS = {"code": "coding", "writing": "writing", "research": "research", "summarize": "summarizing",
                "data": "data", "payment": "payments", "general": "general"}
 K = {"cheapest": 0.5, "balanced": 1.0, "quality": 3.0, "fastest": 1.0}  # weight on P(pass)
@@ -201,6 +202,8 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
         m = t.market
         if m.get("status") != "open":
             raise GuardError("bidding_closed", "this request is not open for bids", 409)
+        if t.state in CLOSED:  # cancelled or closed while bidding was open
+            raise GuardError("thread_closed", f"this request is {t.state.value}; it takes no bids", 409)
         if agent.id not in m.get("invited", []):
             raise Forbidden("you were not invited to bid on this request")
         if agent.paused:
@@ -225,6 +228,13 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
         m = t.market
         if m.get("status") != "open":
             return t
+        if t.state in CLOSED:
+            # Cancelled or closed while bidding was open: award nothing, so no work is sent and nobody is charged.
+            m["status"], m["closed_at"] = "canceled", utcnow().isoformat()
+            self.store.save_thread(t)
+            return t
+        if t.state != ThreadState.open:
+            return t  # e.g. paused: only an open request is awarded; the bidding window closes it once it's open again
         agents = {a.id: a for a in self.store.list_agents()}
         offers = []
         for aid in m["invited"]:
