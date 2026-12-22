@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from .a2a import mount_a2a
 from .handoff import mount_handoffs
 from .caps import mount_caps
+from .agent_stats import private_stats
 from .costs import mount_costs
 from .home import Home
 from .notify import mount_notifications
@@ -322,8 +323,8 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
                 "verification": bus.router.verify, "candidates": plan["candidates"] if plan else []}
 
     @app.get("/v1/agents/stats")
-    def agent_stats(_: Any = Depends(any_auth)) -> list[dict[str, Any]]:
-        """Each agent's track record, ratings by type of work, badges and credits."""
+    def agent_stats(who: AgentRecord | None = Depends(any_auth)) -> list[dict[str, Any]]:
+        """Each agent's track record, ratings by type of work and badges; balance and recent deliveries only for yourself."""
         badges = bus.badges()
         board = bus.leaderboard()
         out = []
@@ -335,8 +336,7 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
                         "paused": a.paused, "cost_hint_usd": a.cost_hint_usd, "rates": a.rates, **st,
                         "reliability": round(reliability(st), 3), "load": bus.store.load(a.id), "online": bus.is_online(a),
                         "badges": badges.get(a.id, []), "traits": bus.traits(a.id), "ratings": ratings,
-                        "balance_usd": bus.store.balance(a.id), "eta_hint_s": a.eta_hint_s, "tokens_hint": a.tokens_hint,
-                        "recent_deliveries": bus.store.deliveries(a.id, limit=5)})
+                        "eta_hint_s": a.eta_hint_s, "tokens_hint": a.tokens_hint, **private_stats(bus, who, a.id)})
         return out
 
     @app.get("/v1/leaderboard")
