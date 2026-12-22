@@ -27,6 +27,10 @@ __all__ = ["Bus", "Forbidden", "NotFound", "HUMAN", "SYSTEM", "RouterConfig", "M
 
 F = TypeVar("F", bound=Callable[..., Any])
 
+# Blackboard keys only the messenger writes: the planner's state ("plan", which the ticker acts on as the
+# observer) and the A2A cancel mark. Agents may read them but not set or delete them.
+RESERVED_BLACKBOARD_KEYS = frozenset({"plan", "a2a_canceled"})
+
 
 def _serialized(fn: F) -> F:
     """State changes read a thread, modify it and save it, often over several writes. Run them
@@ -305,6 +309,9 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
         t = self._thread(thread_id)
         if agent.id not in t.participants:
             raise Forbidden("not a participant of this thread")
+        reserved = sorted(RESERVED_BLACKBOARD_KEYS.intersection(patch))
+        if reserved:
+            raise Forbidden(f"blackboard key(s) {', '.join(reserved)} are kept by the messenger; use another key")
         for k, v in patch.items():
             if v is None:
                 t.blackboard.pop(k, None)

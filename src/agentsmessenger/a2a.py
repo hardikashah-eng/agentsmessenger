@@ -241,8 +241,11 @@ def _tasks_cancel(bus: Bus, caller: AgentRecord, params: dict[str, Any]) -> dict
         raise GuardError("not_cancelable", "task already finished")
     if caller.id != t.creator:
         raise Forbidden("only the task's creator can cancel it")
-    bus.update_blackboard(caller, t.id, {"a2a_canceled": True})
-    bus.set_state(caller, t.id, ThreadState.failed, "canceled via A2A")
+    with bus.state_lock:  # tasks/get never sees the task failed but not yet marked canceled
+        t = bus.set_state(caller, t.id, ThreadState.failed, "canceled via A2A")
+        if t.state == ThreadState.failed:  # mark only work that really ended: set_state may refuse or reroute
+            t.blackboard["a2a_canceled"] = True  # reserved key: agents can't set it through update_blackboard
+            bus.store.save_thread(t)
     return thread_to_task(bus, bus.get_thread(t.id))
 
 
