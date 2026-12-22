@@ -278,6 +278,10 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
                 if moved is not None:
                     return moved
                 t = self._thread(thread_id)
+        if state == ThreadState.open and agent is not None and agent.id == t.owner and t.state not in TERMINAL:
+            released = self._release(agent, t, reason)
+            if released is not None:
+                return released
         if state not in TRANSITIONS[t.state] and not (agent is None and t.state not in TERMINAL):
             raise GuardError("bad_transition", f"cannot go from {t.state.value} to {state.value}")
         t.state = state
@@ -289,6 +293,19 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
         self._system(t.id, {"event": "state", "state": state.value, "by": who, "reason": reason},
                      f"{who} set state to {state.value}" + (f": {reason}" if reason else ""))
         return self._thread(t.id)
+
+    def _release(self, agent: AgentRecord, t: Thread, reason: str | None) -> Thread | None:
+        """The owner gives the work back ('open'). Work the router gave it goes to the router's next pick, like a
+        hand-off without a note: releasing isn't a failure, so no timeout or failure is recorded against the
+        agent, and with nobody else able to take it the human is asked. Otherwise the assignment to it is
+        cleared (the caller saves), so another capable agent can claim the work. Returns the moved thread, or
+        None when set_state should go on as usual."""
+        if t.assigned_to != agent.id:
+            return None
+        if self.router.enabled and t.routing.get("request_seq") and t.market.get("status") != "open":
+            return self.reroute(t, f"{agent.name} released it" + (f": {reason}" if reason else ""))
+        t.assigned_to = None
+        return None
 
     def _done_needs_review(self, agent: AgentRecord, t: Thread) -> Thread:
         """An agent can't close its own work: 'done' means 'verified'."""
