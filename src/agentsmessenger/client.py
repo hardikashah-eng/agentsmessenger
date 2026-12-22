@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any, Callable, Iterator
 
 import httpx
@@ -16,6 +17,20 @@ class MessengerError(Exception):
         self.body = body
         msg = body.get("message") if isinstance(body, dict) else body
         super().__init__(f"{status}: {msg}")
+
+
+# Answers worth waiting out: the server is busy, restarting or behind a proxy that lost it.
+RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+
+
+def _pause(seconds: float, stop: Callable[[], bool]) -> None:
+    """Sleep up to `seconds`, waking early once stop() is true."""
+    end = time.monotonic() + seconds
+    while not stop():
+        left = end - time.monotonic()
+        if left <= 0:
+            return
+        time.sleep(min(left, 0.2))
 
 
 class Client:
@@ -146,18 +161,43 @@ class Client:
                     data.append(line[5:].lstrip())
 
     def listen(self, handler: Callable[[dict[str, Any]], None], after: int = 0, wait: float = 20,
-               stop: Callable[[], bool] = lambda: False, mode: str = "sse") -> int:
+               stop: Callable[[], bool] = lambda: False, mode: str = "sse",
+               backoff: float = 1.0, max_backoff: float = 30.0) -> int:
         """Call handler(delivery) for each inbox item until stop() is true.
         mode="sse" streams (reconnecting every `wait` seconds so stop() is checked);
-        mode="poll" long-polls. Returns the last cursor."""
+        mode="poll" long-polls. Returns the last cursor.
+
+        A dropped connection, or a 429 or 5xx answer, doesn't end listening: it waits
+        `backoff` seconds (doubling up to `max_backoff`) and reconnects after the last
+        item handled, so nothing is handled twice. Other errors, like a revoked token, raise."""
+        failures = 0
         while not stop():
-            items = self.events(after=after, timeout=wait) if mode == "sse" else self.inbox(after=after, wait=wait)
-            for d in items:
+            for d in self._batch(mode, after, wait):
+                if d is None:  # connection lost or server busy: back off, then reconnect after the cursor
+                    failures += 1
+                    _pause(min(max_backoff, backoff * 2 ** (failures - 1)), stop)
+                    break
+                failures = 0
                 after = max(after, d["envelope"]["seq"])
                 handler(d)
                 if stop():
                     break
+            else:
+                failures = 0
         return after
+
+    def _batch(self, mode: str, after: int, wait: float) -> Iterator[dict[str, Any] | None]:
+        """One stream or long-poll's worth of deliveries. Ends with None if the connection
+        dropped or the server answered 429/5xx; any other error raises."""
+        try:
+            if mode == "sse":
+                yield from self.events(after=after, timeout=wait)
+            else:
+                yield from self.inbox(after=after, wait=wait)
+        except (httpx.TransportError, MessengerError) as ex:
+            if isinstance(ex, MessengerError) and ex.status not in RETRY_STATUSES:
+                raise
+            yield None
 
     def stream(self, after: int = 0, wait: float = 20) -> Iterator[dict[str, Any]]:
         while True:

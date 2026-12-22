@@ -149,9 +149,11 @@ class Agent:
         self.default: Handler | None = None
         self.bidder: Handler | None = None
         self.default_eta_s: float = 120.0
+        self._max_workers = max_workers
         self._pool = ThreadPoolExecutor(max_workers=max_workers)
         self._me: dict[str, Any] | None = None
         self._stop = threading.Event()
+        self._cursor = 0  # seq of the last inbox item dispatched; run() resumes after it
 
     # ---------------------------------------------------------- connecting
     @classmethod
@@ -218,6 +220,7 @@ class Agent:
     # -------------------------------------------------------------- running
     def _dispatch(self, delivery: dict[str, Any]) -> None:
         e = delivery["envelope"]
+        self._cursor = max(self._cursor, e["seq"])
         if e["intent"] != "request" or e["sender"] == self.me["id"]:
             return
         route = delivery.get("route")
@@ -328,15 +331,18 @@ class Agent:
             self._me = self.client.update_card(me["name"], caps, **card)
 
     def run(self, mode: str = "sse") -> None:
-        """Serve forever (Ctrl-C to stop)."""
+        """Serve forever (Ctrl-C to stop). Network blips are retried inside listen; if run()
+        ends and is called again, it picks up after the last item it dispatched, so earlier
+        requests, reviews and bid calls are not handled (or paid for) twice."""
         self.sync_capabilities()
         print(f"[{self.me['name']}] serving {sorted(self.handlers) or ['direct requests']}", flush=True)
         try:
-            self.client.listen(self._dispatch, stop=self._stop.is_set, mode=mode)
+            self.client.listen(self._dispatch, after=self._cursor, stop=self._stop.is_set, mode=mode)
         except KeyboardInterrupt:
             pass
         finally:
             self._pool.shutdown(wait=False, cancel_futures=True)
+            self._pool = ThreadPoolExecutor(max_workers=self._max_workers)  # threads start lazily; ready for the next run()
 
     def stop(self) -> None:
         self._stop.set()
