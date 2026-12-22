@@ -22,7 +22,9 @@ Verification
 from __future__ import annotations
 
 import json
+import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -35,6 +37,8 @@ from .models import (AgentRecord, Envelope, EnvelopeIn, Intent, SkillCard, Threa
 if TYPE_CHECKING:
     from .market import MarketConfig
     from .store import Store
+
+log = logging.getLogger("agentsmessenger.router")
 
 HUMAN = "human"
 SYSTEM = "system"
@@ -575,32 +579,53 @@ class RouterMixin(SignoffMixin):  # pylint: disable=too-few-public-methods  # si
         now = now or utcnow()
         acted = self.tick_market(now)
         for t in self.store.threads_in_states(["open", "verifying"]):
-            if t.market.get("status") == "open":
-                continue
-            if t.state == ThreadState.open and t.assigned_to and not t.owner and t.routing.get("assigned_at"):
-                window = self._window(t.assigned_to, self.router.claim_timeout_s)
-                if now - datetime.fromisoformat(t.routing["assigned_at"]) > timedelta(seconds=window):
-                    self.store.bump_stats(t.assigned_to, timeouts=1)
-                    self.record_failure(t, t.assigned_to, weight=1.0)
-                    name = getattr(self.store.get_agent(t.assigned_to), "name", t.assigned_to)
-                    self.reroute(t, f"{name} did not pick it up within {int(window)}s")
-                    acted.append(t.id)
-            elif t.state == ThreadState.verifying and t.verification.get("status") == "pending" \
-                    and t.verification.get("verifier") not in (None, HUMAN):
-                if self._review_expired(t, now):
-                    self._handoff_expired_review(t)
-                    acted.append(t.id)
-                    continue
-                asked = datetime.fromisoformat(t.verification["requested_at"])
-                if now - asked > timedelta(seconds=self._window(t.verification["verifier"], self.router.verify_timeout_s)):
-                    self.store.bump_stats(t.verification["verifier"], timeouts=1)
-                    worker = self.store.get_agent(t.verification["worker"])
-                    result = self.store.get_message(t.verification["result_seq"])
-                    self._system(t.id, {"event": "verifier_timeout"}, "Reviewer did not answer in time; trying another.")
-                    self._start_review(self._thread(t.id), worker, result,  # type: ignore[arg-type]
-                                       exclude={t.verification["verifier"]})
-                    acted.append(t.id)
+            self._tick_step(t.id, self._tick_thread, t, now, acted)
         return acted
+
+    def safe_tick(self) -> None:
+        """tick() for the server's loop: log a failure instead of raising, so the tickers after it still run."""
+        try:
+            self.tick()
+        except Exception:  # pylint: disable=broad-exception-caught  # keep the loop alive; the next tick retries
+            log.exception("router tick failed")
+
+    def _tick_step(self, thread_id: str, fn: Callable[..., object], *args: object) -> bool:
+        """Run one thread's part of a tick. If it raises, log it and return False, so one broken thread
+        can't stop the reroutes, reviews and auctions of every other thread, or the schedules after them."""
+        try:
+            fn(*args)
+            return True
+        except Exception:  # pylint: disable=broad-exception-caught  # isolate one thread's failure from the rest
+            log.exception("tick failed for thread %s; skipping it this round", thread_id)
+            return False
+
+    def _tick_thread(self, t: Thread, now: datetime, acted: list[str]) -> None:
+        """Reassign one thread's stalled work or review, adding its id to `acted` if it did."""
+        if t.market.get("status") == "open":
+            return
+        if t.state == ThreadState.open and t.assigned_to and not t.owner and t.routing.get("assigned_at"):
+            window = self._window(t.assigned_to, self.router.claim_timeout_s)
+            if now - datetime.fromisoformat(t.routing["assigned_at"]) > timedelta(seconds=window):
+                self.store.bump_stats(t.assigned_to, timeouts=1)
+                self.record_failure(t, t.assigned_to, weight=1.0)
+                name = getattr(self.store.get_agent(t.assigned_to), "name", t.assigned_to)
+                self.reroute(t, f"{name} did not pick it up within {int(window)}s")
+                acted.append(t.id)
+        elif t.state == ThreadState.verifying and t.verification.get("status") == "pending" \
+                and t.verification.get("verifier") not in (None, HUMAN):
+            if self._review_expired(t, now):
+                self._handoff_expired_review(t)
+                acted.append(t.id)
+                return
+            asked = datetime.fromisoformat(t.verification["requested_at"])
+            if now - asked > timedelta(seconds=self._window(t.verification["verifier"], self.router.verify_timeout_s)):
+                self.store.bump_stats(t.verification["verifier"], timeouts=1)
+                worker = self.store.get_agent(t.verification["worker"])
+                result = self.store.get_message(t.verification["result_seq"])
+                self._system(t.id, {"event": "verifier_timeout"}, "Reviewer did not answer in time; trying another.")
+                self._start_review(self._thread(t.id), worker, result,  # type: ignore[arg-type]
+                                   exclude={t.verification["verifier"]})
+                acted.append(t.id)
 
     def _window(self, agent_id: str, default: float) -> float:
         """Agents that check in on a schedule get their own, longer pickup window."""

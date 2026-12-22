@@ -137,7 +137,7 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
                 await asyncio.sleep(tick_seconds)
                 app.state.notifier.safe_tick()  # tell the owner, away from the browser, what's waiting on them
                 try:
-                    bus.tick()
+                    bus.safe_tick()  # logs its own failures, so the schedules below always get their turn
                     app.state.scheduler.safe_tick()  # recurring tasks that came due
                 except Exception:  # pylint: disable=broad-exception-caught  # keep the loop alive; log and retry
                     log.exception("router tick failed")

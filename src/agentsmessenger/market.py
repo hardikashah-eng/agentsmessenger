@@ -298,8 +298,8 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
         acted = []
         for t in self.store.threads_in_states(["open"]):
             if t.market.get("status") == "open" and now >= datetime.fromisoformat(t.market["closes_at"]):
-                self.close_auction(t, "the bidding window ended")
-                acted.append(t.id)
+                if self._tick_step(t.id, self.close_auction, t, "the bidding window ended"):  # one bad auction can't block the rest
+                    acted.append(t.id)
         return acted
 
     def redact(self, t: Thread, reader_id: str | None) -> Thread:
