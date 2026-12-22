@@ -49,6 +49,8 @@ KIND_LABELS = {"code": "coding", "writing": "writing", "research": "research", "
 K = {"cheapest": 0.5, "balanced": 1.0, "quality": 3.0, "fastest": 1.0}  # weight on P(pass)
 T = {"cheapest": 0.1, "balanced": 0.3, "quality": 0.2, "fastest": 1.0}  # weight on (credible) ETA
 PADDED = 1 / 3  # finishing in under a third of the ETA means the estimate was padded
+# What a ranked candidate shows of its sealed bid; blanked for readers other than the bidder and the winner.
+SEALED_FIELDS = ("price_usd", "value_usd", "eta_s", "credible_eta_s", "tokens_est")
 
 
 def worker_value(*, cost: float, pass_chance: float, load: int, online: bool, exact: bool,
@@ -303,7 +305,11 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
         return acted
 
     def redact(self, t: Thread, reader_id: str | None) -> Thread:
-        """Bids are sealed: agents see only their own bid and the winning price."""
+        """Bids are sealed: agents see only their own bid and the winning price.
+
+        A ranked candidate carries the bid it was ranked on (price, ETA, tokens) and the inputs the ranking
+        used ("replay": effective cost and ETA ratio), so for anyone but the winner and the reader all of
+        those are blanked, not only the price."""
         if reader_id is None or not t.market:
             return t
         out = t.model_copy(deep=True)
@@ -312,8 +318,8 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
         winner = t.market.get("award", {}).get("agent")
         for c in out.routing.get("candidates", []):
             if c["agent"] not in (winner, reader_id):
-                c["price_usd"] = None
-                c["value_usd"] = None
+                c.update(dict.fromkeys(k for k in SEALED_FIELDS if k in c))
+                c.pop("replay", None)
         return out
 
     # --------------------------------------------------------- reputation
