@@ -281,7 +281,9 @@ class RouterMixin(SignoffMixin):  # pylint: disable=too-few-public-methods  # si
             else:
                 ranked = self.rank_workers(
                     self._offers(t.routing.get("requested_capability"), t.kind or "general", tried | {t.creator}),
-                    t.kind or "general", t.routing.get("strategy"), explore=False)
+                    t.kind or "general", t.routing.get("strategy"),
+                    # The next agent must fit what's left of the requester's budget, as the first one had to.
+                    None if t.budget_usd is None else t.budget_usd - t.spent_usd, explore=False)
             if not ranked:
                 if on_failure:
                     return None
