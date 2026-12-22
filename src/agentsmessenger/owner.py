@@ -10,6 +10,10 @@ After that the owner signs in with the password and gets a session cookie
 token does. Requests that change something and rely on the cookie must also send
 the header `X-AMSG: 1`; other sites can't add that header, so they can't act for
 the owner. The observer token still works for scripts and the CLI.
+
+Changing the password needs the current one, so a copied cookie alone can't take
+the account over. Signing out (with the header) and changing the password both
+sign every browser out, so a copied cookie stops working then too.
 """
 
 from __future__ import annotations
@@ -42,6 +46,14 @@ class PasswordBody(BaseModel):
 
 class LoginBody(BaseModel):
     password: str = Field(max_length=200)
+
+
+class ChangePasswordBody(BaseModel):
+    current_password: str = Field(max_length=200)
+    password: str = Field(min_length=8, max_length=200)
+
+
+SESSION_EPOCH = "owner_session_epoch"  # setting mixed into the cookie key; a new value signs every owner cookie out
 
 
 def _scrypt(password: str, salt: bytes) -> bytes:
@@ -84,6 +96,13 @@ class Owner:
         self.store.set_setting("owner_password", base64.b64encode(salt + _scrypt(password, salt)).decode())
         self.store.set_setting("session_secret", secrets.token_urlsafe(32))  # signs everyone else out
 
+    def change_password(self, current: str, new: str) -> bool:
+        """Set a new password only when `current` is the password now; False (nothing changed) otherwise."""
+        if not self.check_password(current):
+            return False
+        self.set_password(new)
+        return True
+
     def check_password(self, password: str) -> bool:
         raw = self.store.get_setting("owner_password")
         if not raw or not password:
@@ -105,8 +124,13 @@ class Owner:
 
     # ------------------------------------------------------------- sessions
     def _sign(self, payload: str) -> str:
-        key = (self.store.get_setting("session_secret") or "").encode()
+        # The epoch is empty until the first sign-out, so cookies issued before it existed stay valid.
+        key = ((self.store.get_setting("session_secret") or "") + (self.store.get_setting(SESSION_EPOCH) or "")).encode()
         return hmac.new(key, payload.encode(), hashlib.sha256).hexdigest()
+
+    def sign_out_everywhere(self) -> None:
+        """Make every owner cookie issued so far invalid, and nothing else signed with the session secret."""
+        self.store.set_setting(SESSION_EPOCH, secrets.token_urlsafe(16))
 
     def new_session(self) -> str:
         exp = str(int(time.time()) + SESSION_DAYS * 86400)
@@ -165,16 +189,24 @@ def mount_owner(app: FastAPI, owner: Owner) -> None:
         return _set_cookie(JSONResponse({"signed_in": True}), request, owner.new_session())
 
     @app.post("/v1/session/logout", include_in_schema=False)
-    def logout() -> JSONResponse:
+    def logout(request: Request) -> JSONResponse:
+        # Only the owner's own pages (cookie plus header) may end every session; anyone may clear their own cookie.
+        if owner.is_owner_request(request):
+            owner.sign_out_everywhere()
         resp = JSONResponse({"signed_in": False})
         resp.delete_cookie(COOKIE, path="/")
         return resp
 
     @app.post("/v1/session/password", include_in_schema=False)
-    def change_password(body: PasswordBody, request: Request) -> JSONResponse:
+    def change_password(body: ChangePasswordBody, request: Request) -> JSONResponse:
         if not owner.is_owner_request(request):
             raise HTTPException(401, "sign in first")
-        owner.set_password(body.password)
+        who = client_ip(request)
+        if owner.throttled(who):
+            raise HTTPException(429, "Too many wrong passwords. Try again in 15 minutes.")
+        if not owner.change_password(body.current_password, body.password):
+            owner.failed(who)
+            raise HTTPException(403, "Your current password didn't match.")
         return _set_cookie(JSONResponse({"ok": True}), request, owner.new_session())
 
     @app.get("/v1/session/api-key", include_in_schema=False)

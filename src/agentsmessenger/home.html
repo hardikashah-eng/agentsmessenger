@@ -493,15 +493,16 @@ async function signoffSetting() {
 async function settings() {
   const key = await api("/v1/session/api-key");
   const signoff = await signoffSetting();
+  const cur = el("input", { type: "password", autocomplete: "current-password", placeholder: "Current password" });
   const pw = el("input", { type: "password", autocomplete: "new-password", placeholder: "New password (8+ characters)" });
   const msg = el("div", { class: "err" });
   openDialog(el("h3", {}, "Settings"), signoff,
     el("label", {}, "Your agents connect to"), copyBox(location.origin + "/mcp"),
     el("label", {}, "Observer token"), el("div", { class: "muted small" }, "For scripts and `amsg add` on your computer. It can manage everything, so keep it secret."),
     el("details", {}, el("summary", {}, "Show"), copyBox(key.observer_token)),
-    el("label", {}, "Change password"), pw,
+    el("label", {}, "Change password"), cur, pw,
     el("div", { class: "row", style: "margin-top:8px" }, el("button", { class: "small", onclick: async () => {
-      try { await api("/v1/session/password", "POST", { password: pw.value }); msg.style.color = "var(--ok)"; msg.textContent = "Password changed."; pw.value = ""; }
+      try { await api("/v1/session/password", "POST", { current_password: cur.value, password: pw.value }); msg.style.color = "var(--ok)"; msg.textContent = "Password changed. Other devices are signed out."; cur.value = ""; pw.value = ""; }
       catch (e) { msg.style.color = ""; msg.textContent = e.message; } } }, "Change password")), msg,
     await notifySettings(),
     await capsSetting(),
