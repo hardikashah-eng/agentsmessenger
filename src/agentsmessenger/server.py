@@ -154,7 +154,7 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
                 if app.state.slack.enabled:  # decision cards in Slack; network calls stay off the event loop
                     await asyncio.to_thread(app.state.slack.safe_tick)
                 try:
-                    bus.tick()
+                    bus.safe_tick()  # logs its own failures, so the schedules below always get their turn
                     app.state.scheduler.safe_tick()  # recurring tasks that came due
                 except Exception:  # pylint: disable=broad-exception-caught  # keep the loop alive; log and retry
                     log.exception("router tick failed")
