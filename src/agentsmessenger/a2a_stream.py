@@ -131,8 +131,15 @@ class Timeline:
             self._chunks[art_id] = list(artifact.get("parts", []))
         elif art_id in self._chunks:
             self._chunks[art_id].extend(artifact.get("parts", []))
-        if event.get("lastChunk") is True and art_id in self._chunks:
+        if art_id not in self._chunks:
+            return
+        last = event.get("lastChunk")
+        if last is True:
             self._remember_artifact({**artifact, "parts": self._chunks.pop(art_id)})
+        elif last is None:
+            # lastChunk is optional: an update that does not say more is coming is the artifact as it stands.
+            # Keep the buffer so a later append to the same artifact still extends it.
+            self._remember_artifact({**artifact, "parts": list(self._chunks[art_id])})
 
     def snapshot(self) -> dict[str, Any]:
         return {"id": self.task_id, "status": {**self.status, "state": status_name(self.status)},
