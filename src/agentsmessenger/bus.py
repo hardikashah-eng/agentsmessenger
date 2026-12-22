@@ -246,6 +246,7 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
 
     @_serialized
     def set_state(self, agent: AgentRecord | None, thread_id: str, state: ThreadState, reason: str | None = None) -> Thread:
+        reason = clip_reason(reason)  # quoted in system messages and handoff packets, which have their own limits
         t = self._thread(thread_id)
         if agent is not None and agent.id not in (t.owner, t.creator):
             raise Forbidden("only the thread's owner or creator can change its state")
@@ -530,3 +531,16 @@ def fit_to_budget(pack: ContextPack, max_tokens: int) -> ContextPack:
     pack.truncated = bool(omitted)
     pack.omitted = omitted
     return _measured(pack)
+
+
+# ------------------------------------------------------------ state reasons
+REASON_CHARS = 500  # a reason is a short note, like a hand-off's (the SDK sends at most 200)
+
+
+def clip_reason(reason: str | None) -> str | None:
+    """A state change's reason, short enough for every system message that quotes it. A longer one made the
+    router's "Reassigned to ..." message too long to store after the thread had already moved, so the next
+    agent never got the work."""
+    if reason is None or len(reason) <= REASON_CHARS:
+        return reason
+    return reason[: REASON_CHARS - 1] + "…"
