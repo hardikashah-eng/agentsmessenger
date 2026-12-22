@@ -14,6 +14,10 @@ their name, a change to production code. Sign-off adds that last step without lo
   human (which counts more), and the reviewer gets credit for agreeing. Send back: the work goes
   back to the worker with the note, as a normal rejection, and the reviewer loses a little credit
   for passing it. The next result goes through review and sign-off again.
+- **One result at a time.** A sign-off request is for the result the reviewer approved. If the worker
+  posts a newer result before the owner decides, the request no longer waits on anyone, and the
+  next verdict on that newer result marks it `superseded`: a reject sends the work back as usual, an
+  approval asks again for the newer result (or closes it if sign-off is no longer wanted).
 
 With no reviewer agent, the owner already checks every result, so sign-off changes nothing.
 """
@@ -74,7 +78,7 @@ class SignoffMixin:
         t = self._thread(thread_id)
         if t.state in TERMINAL:
             raise GuardError("thread_closed", f"thread is {t.state.value}")
-        if required is not True and (t.verification.get("signoff") or {}).get("state") == "waiting":
+        if required is not True and self.signoff_waiting(t):
             raise GuardError("signoff_waiting", "It's already waiting for your sign-off: approve it or send it back.", 409)
         if required is None:
             t.verification.pop("signoff_required", None)
@@ -83,15 +87,27 @@ class SignoffMixin:
         self.store.save_thread(t)
         return self._thread(t.id)
 
+    @staticmethod
+    def signoff_waiting(t: Thread) -> bool:
+        """True while the owner's sign-off is still asked for the result now under review."""
+        v = t.verification
+        so = v.get("signoff") or {}
+        live = so.get("state") == "waiting" and t.state == ThreadState.verifying and v.get("status") == "pending"
+        return live and v.get("verifier") == HUMAN and so.get("result_seq") == v.get("result_seq")
+
     # ------------------------------------------------------------ the gate
     def signoff_gate(self, t: Thread, verifier_id: str, verdict: str | None, who: str, notes: str) -> bool:
         """Called by apply_verdict before it acts. True: an agent's approval is held for the owner's sign-off."""
         v = t.verification
         so = v.get("signoff") or {}
+        if so.get("state") == "waiting":
+            if verifier_id == HUMAN and self.signoff_waiting(t):
+                so["state"] = "signed" if verdict == "approve" else "sent_back"
+            else:  # a newer result came in: this verdict is about it, not the result the request was for
+                so.update({"state": "superseded", "superseded_by": v.get("result_seq")})
+            so["decided_at"] = utcnow().isoformat()
+            v["signoff"] = so
         if verifier_id == HUMAN:
-            if so.get("state") == "waiting":
-                so.update({"state": "signed" if verdict == "approve" else "sent_back", "decided_at": utcnow().isoformat()})
-                v["signoff"] = so
             return False
         if verdict != "approve" or not self.needs_signoff(t):
             return False
