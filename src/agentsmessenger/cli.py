@@ -149,7 +149,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             out = c.register(a.name, a.cap, vendor=a.vendor, owner=a.owner, description=a.description,
                              protocols=a.protocol or ["http"], public_key=a.public_key)
-        except MessengerError as e:
+        except (MessengerError, OSError) as e:  # OSError: the messenger is unreachable
             print(f"error: {e}", file=sys.stderr)
             return 1
         print(json.dumps(out, indent=2, default=str))
@@ -186,7 +186,7 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 c.register(name, caps, vendor="a2a", protocols=["a2a"], description=imported["description"],
                            a2a_url=a.remote, skills=[s.model_dump() for s in imported["skills"]])
-        except MessengerError as e:
+        except (MessengerError, OSError) as e:  # OSError: the messenger is unreachable
             print(f"error connecting proxy: {e}", file=sys.stderr)
             return 1
         print(f"[{name}] proxying {a.remote} skills={caps}", file=sys.stderr)
