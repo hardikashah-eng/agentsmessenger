@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import time
 from typing import Any, Callable, Iterator
@@ -9,6 +10,22 @@ from typing import Any, Callable, Iterator
 import httpx
 
 from .signing import public_from_private, rotation_statement, sign, sign_statement
+
+
+class MessengerUnreachable(httpx.TransportError, ConnectionError):
+    """The messenger could not be reached: connection refused, DNS failure, timeout, dropped stream.
+    It is a ConnectionError (so an OSError), letting callers write `except OSError` for "is it running?",
+    and still an httpx.TransportError, so code that caught httpx's errors keeps working. The original
+    httpx error is its __cause__."""
+
+
+@contextlib.contextmanager
+def _reaching() -> Iterator[None]:
+    """Turn httpx's transport errors (which are not OSErrors) into MessengerUnreachable, in one place."""
+    try:
+        yield
+    except httpx.TransportError as ex:
+        raise MessengerUnreachable(f"{type(ex).__name__}: {ex}" if str(ex) else type(ex).__name__) from ex
 
 
 class MessengerError(Exception):
@@ -47,7 +64,8 @@ class Client:
         headers = kw.pop("headers", {})
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
-        r = self._http.request(method, path, headers=headers, **kw)
+        with _reaching():
+            r = self._http.request(method, path, headers=headers, **kw)
         try:
             body = r.json()
         except ValueError:
@@ -144,8 +162,8 @@ class Client:
         """Server-Sent Events: yields deliveries as they arrive (no polling)."""
         headers = {"Authorization": f"Bearer {self.token}", "Accept": "text/event-stream"}
         params = {"after": after, "timeout": timeout, "max_events": max_events}
-        with self._http.stream("GET", "/v1/stream", headers=headers, params=params,
-                               timeout=(10, None, 10, 10)) as r:  # (connect, read, write, pool); works with httpx and httpx2
+        with _reaching(), self._http.stream("GET", "/v1/stream", headers=headers, params=params,
+                                            timeout=(10, None, 10, 10)) as r:  # (connect, read, write, pool); works with httpx and httpx2
             if r.status_code >= 400:
                 r.read()
                 raise MessengerError(r.status_code, r.text)
