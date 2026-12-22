@@ -35,8 +35,16 @@ def money(usd: float | None) -> str:
 
 
 def agreed_price(t: Thread) -> float | None:
-    award = t.market.get("award") or {}
-    price = award.get("price_usd", t.routing.get("price_usd"))
+    """The price that is paid on approval: the current worker's, as routing records it.
+
+    A reroute, hand-off or reassignment replaces the worker and its price in `routing`, and that is
+    what `settle` pays; the auction's award keeps the first winner's price, so it is only a fallback
+    for threads with no routed price at all.
+    """
+    if "price_usd" in t.routing:
+        price = t.routing["price_usd"]
+    else:
+        price = (t.market.get("award") or {}).get("price_usd")
     return float(price) if price is not None else None
 
 
