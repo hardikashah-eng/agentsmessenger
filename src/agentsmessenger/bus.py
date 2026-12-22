@@ -220,6 +220,24 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
     def get_thread(self, thread_id: str) -> Thread:
         return self._thread(thread_id)
 
+    def can_read_thread(self, reader: AgentRecord, t: Thread) -> bool:
+        """Who may see a thread's work: participants, agents that may still join it (like the context
+        pack allows) and agents invited to bid on it (they already hold the request)."""
+        return (reader.id in t.participants or self._can_join(reader, t)
+                or reader.id in t.market.get("invited", []))
+
+    def thread_view(self, reader: AgentRecord | None, thread_id: str) -> Thread:
+        """`GET /v1/threads/{id}`: the full thread for observers and readers, with sealed bids hidden.
+        Any other agent gets only what it needs to coordinate (state, who owns or is assigned it, what
+        kind of work it is), never the subject, blackboard, routing, verification, market or spend:
+        those hold the work itself, which `/messages` and `/context` already keep to participants."""
+        t = self._thread(thread_id)
+        if reader is None or self.can_read_thread(reader, t):
+            return self.redact(t, reader.id if reader else None)
+        return Thread(id=t.id, subject="", state=t.state, owner=t.owner, creator=t.creator, capability=t.capability,
+                      kind=t.kind, assigned_to=t.assigned_to, created_at=t.created_at, updated_at=t.updated_at,
+                      deadline=t.deadline)
+
     @_serialized
     def claim(self, agent: AgentRecord, thread_id: str) -> Thread:
         t = self._thread(thread_id)
