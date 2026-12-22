@@ -248,6 +248,25 @@ def _tasks_cancel(bus: Bus, caller: AgentRecord, params: dict[str, Any]) -> dict
 
 # ---------------------------------------------------------------- outbound
 
+def card_speaks_jsonrpc_v1(card: dict[str, Any], url: str) -> bool:
+    """True when the card lists a JSON-RPC 1.x interface at ``url`` (or at no URL).
+
+    Peers publish their own cards, so a supportedInterfaces field that isn't a list, an entry that isn't an object,
+    or a url that isn't a string is skipped rather than trusted or allowed to raise.
+    """
+    interfaces = card.get("supportedInterfaces")
+    if not isinstance(interfaces, list):
+        return False
+    for interface in interfaces:
+        if not isinstance(interface, dict):
+            continue
+        at = interface.get("url")
+        if interface.get("protocolBinding") == "JSONRPC" and str(interface.get("protocolVersion", "")).startswith("1.") and \
+                (not at or (isinstance(at, str) and at.rstrip("/") == url.rstrip("/"))):
+            return True
+    return False
+
+
 class A2AClient:
     """Minimal A2A JSON-RPC client."""
 
@@ -269,13 +288,9 @@ class A2AClient:
                 card = r.json()
                 self.streaming = (card.get("capabilities") or {}).get("streaming") is True
                 # The operator supplied the RPC URL. Do not follow card-advertised URLs or forward the token.
-                for interface in card.get("supportedInterfaces") or []:
-                    if interface.get("protocolBinding") == "JSONRPC" and \
-                            str(interface.get("protocolVersion", "")).startswith("1.") and \
-                            (not interface.get("url") or interface["url"].rstrip("/") == self.url.rstrip("/")):
-                        self.version = "1.0"
-                        self._headers["A2A-Version"] = self.version
-                        break
+                if card_speaks_jsonrpc_v1(card, self.url):
+                    self.version = "1.0"
+                    self._headers["A2A-Version"] = self.version
                 return card
         raise RuntimeError(f"no agent card at {self.url}")
 
