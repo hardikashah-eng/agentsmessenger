@@ -78,6 +78,26 @@ def _s256(verifier: str) -> str:
     return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
 
 
+def read_owner_key(owner: Owner | None, key: str, who: str, is_observer: Callable[[str | None], bool]) -> str:
+    """What the consent page's key box holds, as the owner's secret.
+
+    "owner": the observer token or the owner's password. "throttled": too many wrong passwords from `who`.
+    "other": anything else, such as an agent's own token (am_...) or a wrong password, which counts toward the
+    throttle. The observer token is checked first: a token the operator chose (AMSG_OBSERVER_TOKEN, any shape)
+    must never count as a wrong password, or using it locks the owner out of signing in.
+    """
+    if key and is_observer(key):
+        return "owner"
+    if owner is None or not key or key.startswith(("am_", "obs_")):
+        return "other"
+    if owner.throttled(who):
+        return "throttled"
+    if owner.check_password(key):
+        return "owner"
+    owner.failed(who)
+    return "other"
+
+
 def _guess_kind(client_name: str) -> str:
     n = client_name.lower()
     if "chatgpt" in n or "openai" in n or "dot" in n:
@@ -191,15 +211,13 @@ def mount_oauth(app: FastAPI, bus: Bus, is_observer: Callable[[str | None], bool
         key = p.get("key", "").strip()
         signed_in = bool(owner and owner.signed_in(request))  # SameSite=Lax: only our own form sends the cookie on POST
         who = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or getattr(request.client, "host", "?")
-        if owner and not signed_in and key and not key.startswith(("am_", "obs_")):
-            if owner.throttled(who):
+        if not signed_in:
+            verdict = read_owner_key(owner, key, who, is_observer)
+            if verdict == "throttled":
                 return _consent(p, client, error="Too many wrong passwords. Try again in 15 minutes.")
-            if owner.check_password(key):
-                signed_in = True
-            else:
-                owner.failed(who)
+            signed_in = verdict == "owner"
         agent: AgentRecord | None = None
-        if signed_in or is_observer(key):
+        if signed_in:
             name = onboard.slug(p.get("agent_name", ""))
             agent = store.get_agent(name)
             if agent is None:
