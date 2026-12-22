@@ -166,12 +166,18 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "a2a-proxy":
         import re
 
+        import httpx
+
         from .a2a import A2AClient, A2AProxy
         from .capability_cards import card_from_a2a
         from .client import Client, MessengerError
 
         remote = A2AClient(a.remote, a.remote_token)
-        card = remote.card()
+        try:
+            card = remote.card()
+        except (httpx.HTTPError, RuntimeError, ValueError) as e:  # remote unreachable, no card there, or a card that isn't JSON
+            print(f"error reading the remote agent's card from {a.remote}: {type(e).__name__}: {e}", file=sys.stderr)
+            return 1
         name = a.name or re.sub(r"[^a-z0-9._-]+", "-", card.get("name", "remote").lower()).strip("-") or "remote"
         imported = card_from_a2a(card)  # capability cards: names, descriptions, tags and examples, not just ids
         caps = imported["capabilities"]
