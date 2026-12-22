@@ -197,7 +197,7 @@ def _err(rid: Any, code: int, message: str, data: Any = None) -> JSONResponse:
 
 
 async def _message_send(bus: Bus, caller: AgentRecord, target: AgentRecord, params: dict[str, Any]) -> dict[str, Any]:
-    msg = params["message"]
+    msg, history = params["message"], requested_history(params.get("configuration"))  # checked before sending
     payload, text, artifacts = parts_to_content(msg.get("parts", []))
     cfg = params.get("configuration") or {}
     task_id = msg.get("taskId")
@@ -220,7 +220,7 @@ async def _message_send(bus: Bus, caller: AgentRecord, target: AgentRecord, para
             if t.state in TERMINAL or t.state == ThreadState.waiting_human:
                 break
             await asyncio.sleep(0.2)
-    return thread_to_task(bus, bus.get_thread(task_id), int(cfg.get("historyLength", 20)))
+    return thread_to_task(bus, bus.get_thread(task_id), history)
 
 
 def _participant(bus: Bus, caller: AgentRecord, task_id: str) -> Thread:
@@ -232,7 +232,7 @@ def _participant(bus: Bus, caller: AgentRecord, task_id: str) -> Thread:
 
 def _tasks_get(bus: Bus, caller: AgentRecord, params: dict[str, Any]) -> dict[str, Any]:
     t = _participant(bus, caller, params["id"])
-    return thread_to_task(bus, t, int(params.get("historyLength", 20)))
+    return thread_to_task(bus, t, requested_history(params))
 
 
 def _tasks_cancel(bus: Bus, caller: AgentRecord, params: dict[str, Any]) -> dict[str, Any]:
@@ -244,6 +244,36 @@ def _tasks_cancel(bus: Bus, caller: AgentRecord, params: dict[str, Any]) -> dict
     bus.update_blackboard(caller, t.id, {"a2a_canceled": True})
     bus.set_state(caller, t.id, ThreadState.failed, "canceled via A2A")
     return thread_to_task(bus, bus.get_thread(t.id))
+
+
+# How many history messages a task carries when the caller gives no historyLength.
+DEFAULT_HISTORY_LENGTH = 20
+
+
+def requested_history(holder: Any) -> int:
+    """The historyLength asked for in `holder` (message/send's configuration, or tasks/get's params): 20 when absent.
+
+    A2A types historyLength as an integer, so a whole number of 0 or more is taken, also written as 20.0 or "20".
+    Infinite, NaN, fractional, negative, boolean and other values raise ValueError, which the RPC answers as
+    invalid params (-32602) instead of a server error. message/send calls this before it sends anything.
+    """
+    if not holder:  # absent, null or empty, like `params.get("configuration") or {}`
+        return DEFAULT_HISTORY_LENGTH
+    if not isinstance(holder, dict):
+        raise ValueError("configuration must be an object")
+    raw = holder.get("historyLength")
+    if raw is None:
+        return DEFAULT_HISTORY_LENGTH
+    count: int | None = None
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        count = raw
+    elif isinstance(raw, float) and raw.is_integer():  # False for inf and NaN, e.g. JSON 1e400
+        count = int(raw)
+    elif isinstance(raw, str) and raw.strip().isdecimal():
+        count = int(raw)
+    if count is None or count < 0:
+        raise ValueError("historyLength must be a whole number of messages, 0 or more")
+    return count
 
 
 # ---------------------------------------------------------------- outbound
