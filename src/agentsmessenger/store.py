@@ -466,6 +466,16 @@ class Store:
         rows = self._db.execute("SELECT data FROM threads ORDER BY updated_at DESC LIMIT ?", (limit,)).fetchall()
         return [Thread.model_validate_json(r[0]) for r in rows]
 
+    def threads_in_states_newest_first(self, states: Iterable[str]) -> list[Thread]:
+        """Every thread in these states, most recently changed first, with no cap (for lists that must be complete)."""
+        states = tuple(states)
+        if not states:
+            return []
+        rows = self._db.execute(
+            f"SELECT data FROM threads WHERE json_extract(data, '$.state') IN ({','.join('?' * len(states))}) "
+            "ORDER BY updated_at DESC, id", states).fetchall()
+        return [Thread.model_validate_json(r[0]) for r in rows]
+
     # ----------------------------------------------------------- messages
     def find_idempotent(self, sender: str, key: str) -> Envelope | None:
         r = self._db.execute("SELECT seq, data FROM messages WHERE sender=? AND idem_key=?", (sender, key)).fetchone()
