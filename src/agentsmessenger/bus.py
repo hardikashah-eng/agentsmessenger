@@ -256,7 +256,8 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
         if state == ThreadState.verifying and agent is not None:
             raise Forbidden("verification starts when you post a result")
         if state == ThreadState.done:
-            if agent is not None and self.router.verify and \
+            # Only a move the thread allows goes to review: a failed or human-paused thread must not start one.
+            if agent is not None and self.router.verify and state in TRANSITIONS[t.state] and \
                     t.verification.get("status") not in ("approved", "overridden", "skipped"):
                 return self._done_needs_review(agent, t)
             if agent is None and t.verification.get("status") == "pending":
