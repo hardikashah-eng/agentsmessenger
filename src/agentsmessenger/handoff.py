@@ -14,7 +14,7 @@ A packet is built from the thread itself, so it is the same for every kind of ag
     goal            the original ask (subject, text, payload, clipped)
     from            who had it, and why it moved
     note            the previous agent's own summary, done, next steps, open questions (if it wrote one)
-    so_far          the latest progress updates and results from earlier agents (clipped)
+    so_far          the latest progress updates and results from earlier agents (clipped; reviewers' verdicts go in feedback)
     feedback        reviewers' rejection notes, newest last
     answers         questions earlier agents asked the owner, with the owner's answers
     artifacts       artifact URIs and memory refs earlier agents shared
@@ -73,8 +73,12 @@ class HandoffMixin:  # pylint: disable=too-few-public-methods
         request = next((m for m in msgs if m.seq == t.routing.get("request_seq")), None) or \
             next((m for m in msgs if m.intent == Intent.request), None)
         earlier = [m for m in msgs if m.sender_kind == "agent" and m.sender != to_agent]
+        # Replies to the router's review requests are reviewers' verdicts: they reach the next agent as `feedback`
+        # (from t.verification), not as progress on the work, the same split the context pack makes.
+        review_reqs = {int(k) for k, v in (t.routing.get("messages") or {}).items() if v.get("kind") == "verification"}
         so_far = [{"by": names.get(m.sender, m.sender), "intent": m.intent.value, "seq": m.seq, "text": _gist(m)}
-                  for m in earlier if m.intent in (Intent.inform, Intent.result, Intent.propose, Intent.error)]
+                  for m in earlier if m.intent in (Intent.inform, Intent.result, Intent.propose, Intent.error)
+                  and m.in_reply_to not in review_reqs]
         answers: list[dict[str, Any]] = []
         for i, m in enumerate(msgs):
             if m.intent != Intent.ask_human or m.sender_kind != "agent":
@@ -114,9 +118,11 @@ class HandoffMixin:  # pylint: disable=too-few-public-methods
                 packet[key] = packet[key][1:]
         if estimate_tokens(packet) > PACKET_TOKENS:
             packet["goal"]["text"] = _clip(packet["goal"]["text"], 300)
-        # True when anything was left out: older updates, answers or notes. The full thread is always readable.
-        packet["clipped"] = len(packet["so_far"]) < len(so_far) or len(packet["answers"]) < len(answers) or \
-            len(packet["feedback"]) < len(feedback) or estimate_tokens(packet) > PACKET_TOKENS
+        # True when anything was left out: older updates, answers, notes, artifacts or memory refs. The full thread is
+        # always readable.
+        packet["clipped"] = any(len(packet[part]) < len(full) for part, full in (
+            ("so_far", so_far), ("answers", answers), ("feedback", feedback), ("artifacts", artifacts),
+            ("memory_refs", memory_refs))) or estimate_tokens(packet) > PACKET_TOKENS
         return packet
 
     # ------------------------------------------------------- agent handoff
