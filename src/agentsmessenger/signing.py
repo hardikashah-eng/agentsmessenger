@@ -20,6 +20,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -100,20 +101,41 @@ def stored_bytes(env: Envelope) -> bytes:
     return _canon(env.model_dump(mode="json", exclude={"server_sig", "verified"}))
 
 
+def _read_key(path: Path, tries: int = 20) -> str:
+    """Read a saved key. Another process that has just created the file may not have written it yet,
+    so an empty file is read again for up to a second before it counts as empty."""
+    key = ""
+    for attempt in range(tries):
+        key = path.read_text(encoding="utf-8").strip()
+        if key or attempt == tries - 1:
+            break
+        time.sleep(0.05)
+    return key
+
+
+def _load_or_create_key(path: Path) -> str:
+    """The server key kept in `path`, made and saved on first start.
+
+    The file is created owner-only (0600) by the same call that creates it, so the key is never readable by
+    other users, not even between writing it and a later chmod, and not on a filesystem where chmod fails.
+    O_EXCL makes the creation atomic: when another server process made the file first, this one uses that key
+    instead of replacing it, so both sign with the key that stays on disk.
+    """
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return _read_key(path)
+    private_b64, _ = generate_keypair()
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(private_b64)
+    return private_b64
+
+
 class ServerSigner:
     def __init__(self, private_b64: str | None = None, key_file: str | None = None) -> None:
         private_b64 = private_b64 or os.environ.get("AMSG_SERVER_KEY")
         if not private_b64 and key_file:
-            p = Path(key_file)
-            if p.exists():
-                private_b64 = p.read_text(encoding="utf-8").strip()
-            else:
-                private_b64, _ = generate_keypair()
-                p.write_text(private_b64, encoding="utf-8")
-                try:
-                    p.chmod(0o600)
-                except OSError:
-                    pass
+            private_b64 = _load_or_create_key(Path(key_file))
         if not private_b64:
             private_b64, _ = generate_keypair()
         self._key = Ed25519PrivateKey.from_private_bytes(_unb64(private_b64))
