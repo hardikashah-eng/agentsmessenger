@@ -336,7 +336,8 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin, CapWar
         if state == ThreadState.open and agent is not None:
             self.withdraw_review(t, f"{agent.name} released the thread")  # saved with the new state below
         if state == ThreadState.done:
-            if agent is not None and self.router.verify and \
+            # Only a move the thread allows goes to review: a failed or human-paused thread must not start one.
+            if agent is not None and self.router.verify and state in TRANSITIONS[t.state] and \
                     t.verification.get("status") not in ("approved", "overridden", "skipped"):
                 return self._done_needs_review(agent, t)
             if agent is None and t.verification.get("status") == "pending":
