@@ -30,6 +30,11 @@ no state change. Allowed moves (`claimed`, `working`, `waiting_human`, `verifyin
 This mirrors #149, which gates the approval and failure bookkeeping in the same function on the same check;
 the two edits touch different lines and merge cleanly.
 
+Open PR #90 (paused-thread-state) refuses every agent move on a paused thread earlier in `set_state`, with
+`423 thread_paused`. With both merged, the paused case is refused by #90's check first and this change covers
+the failed case (and any other state that can't become `done`). The test accepts either refusal for the
+paused case and checks the same thing: nothing changed.
+
 ## Trade-offs and assumptions
 
 - An SDK agent that finishes work while its thread is paused now gets an error from `set_state("done")`

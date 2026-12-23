@@ -42,7 +42,7 @@ def test_done_on_human_paused_thread_starts_no_review(env):
     bus.set_state(None, tid, ThreadState.paused, "hold on")
     before = snapshot(bus, tid)
     for _ in range(2):
-        assert "paused to done" in refused(bus, writer, tid)
+        assert "paused" in refused(bus, writer, tid)  # a bad move here, or thread_paused once agents can't touch a paused thread
     assert snapshot(bus, tid) == before
     assert bus.get_thread(tid).pause_reason == "hold on"
 
