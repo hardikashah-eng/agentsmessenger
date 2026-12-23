@@ -155,6 +155,25 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
         return out
 
     # ----------------------------------------------------------- auctions
+    def _tell_unranked_bidders(self, t: Thread, ranked: list[dict[str, Any]], agents: dict[str, AgentRecord]) -> None:
+        """Tell each bidder the ranking left out (paused, or over the budget left) that it was not awarded.
+
+        The bidders that were ranked hear it from close_auction itself. The notice gives only this bidder's own
+        reason, never the winner's or anyone else's price, so bids stay sealed."""
+        kept = {c["agent"] for c in ranked}
+        left = None if t.budget_usd is None else t.budget_usd - t.spent_usd
+        for aid, bid in t.market.get("bids", {}).items():
+            a = agents.get(aid)
+            if a is None or aid in kept:  # removed agents have no inbox; ranked ones are told by close_auction
+                continue
+            if a.paused:
+                reason, why = "paused", "this agent was paused when bidding closed, so its bid was not considered"
+            elif left is not None and bid["price_usd"] > left + 1e-9:
+                reason, why = "over_budget", "your bid is more than the budget left for this request"
+            else:
+                reason, why = "not_considered", "your bid could not be considered"
+            self._system(t.id, {"event": "not_awarded", "reason": reason}, f"Not awarded: {why}.", to=aid)
+
     def open_auction(self, t: Thread, request: Envelope, plan: dict[str, Any]) -> None:
         invited = plan["candidates"][: self.market.max_invites]
         now = utcnow()
@@ -247,6 +266,9 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
         m["status"] = "awarded" if ranked else "no_offers"
         m["closed_at"] = utcnow().isoformat()
         self.store.save_thread(t)
+        self._tell_unranked_bidders(t, ranked, agents)
+        t = self._thread(t.id)  # the notices changed the stored thread: don't save over them with a stale copy
+        m = t.market
         if not ranked:
             t.state = ThreadState.waiting_human
             self.store.save_thread(t)
