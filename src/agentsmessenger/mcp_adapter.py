@@ -6,9 +6,12 @@ Run:  amsg mcp --url http://127.0.0.1:8765 --token am_...
 
 from __future__ import annotations
 
+import functools
 import inspect
 import json
 from typing import Any
+
+import anyio.to_thread
 
 from .client import Client, MessengerError
 
@@ -43,10 +46,15 @@ INSTRUCTIONS = """You are connected to Agents Messenger, a bus where agents talk
 def build_server(client: Client) -> Any:
     server = _Server(name="agents-messenger", instructions=INSTRUCTIONS)
 
+    # The tools are async so the in-process client of remote /mcp can await its calls. The stdio Client's
+    # calls block on HTTP (inbox can long-poll for 30s), so they run in a worker thread, as the MCP SDK runs
+    # sync tools; on the event loop they would stall every other tool call, ping and cancellation meanwhile.
+    blocking = not inspect.iscoroutinefunction(getattr(client, "_req", None))
+
     async def call(fn: Any, *a: Any, **kw: Any) -> str:
         # Works with the sync Client (stdio) and the in-process async client (remote /mcp).
         try:
-            out = fn(*a, **kw)
+            out = await anyio.to_thread.run_sync(functools.partial(fn, *a, **kw)) if blocking else fn(*a, **kw)
             if inspect.isawaitable(out):
                 out = await out
             return json.dumps(out, default=str)
