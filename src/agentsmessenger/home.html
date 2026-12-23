@@ -89,6 +89,7 @@ dialog{width:100%;max-width:100%;max-height:92dvh;margin:auto 0 0;border-radius:
 "use strict";
 const $app = document.getElementById("app"), dlg = document.getElementById("dlg"), dlgBody = document.getElementById("dlgbody");
 let opts = null, data = null, es = null, pollT = null;
+const DRAFTS = {};  // answers the owner is typing, by thread id, so a failed send or a refresh doesn't lose them
 
 function el(tag, attrs = {}, ...kids) {
   const n = document.createElement(tag);
@@ -234,10 +235,16 @@ function renderWaiting() {
           el("button", { class: "primary small", onclick: () => verdict(t.id, "approve", notes.value) }, "Approve"),
           el("button", { class: "small", onclick: () => verdict(t.id, "reject", notes.value) }, "Send back")));
     } else {
-      const ans = el("textarea", { placeholder: "Your answer", style: "min-height:60px" });
-      it.append(el("div", { class: "result" }, t.question), ans,
-        el("div", { class: "row", style: "margin-top:8px" }, el("button", { class: "primary small", onclick: async () => {
-          if (!ans.value.trim()) return; await api(`/v1/observe/threads/${t.id}/messages`, "POST", { text: ans.value.trim() }); refresh(); } }, "Send answer")));
+      const ans = el("textarea", { placeholder: "Your answer", style: "min-height:60px", value: DRAFTS[t.id] || "" });
+      ans.addEventListener("input", () => { DRAFTS[t.id] = ans.value; });
+      const err = el("div", { class: "err" });
+      const send = el("button", { class: "primary small", onclick: async () => {
+        if (!ans.value.trim()) return;
+        send.disabled = true; err.textContent = ""; DRAFTS[t.id] = ans.value;
+        try { await api(`/v1/observe/threads/${t.id}/messages`, "POST", { text: ans.value.trim() }); }
+        catch (e) { err.textContent = e.message; send.disabled = false; return; }
+        delete DRAFTS[t.id]; refresh(); } }, "Send answer");
+      it.append(el("div", { class: "result" }, t.question), ans, el("div", { class: "row", style: "margin-top:8px" }, send), err);
     }
     box.append(it);
   }
@@ -283,7 +290,9 @@ function renderAgents() {
       el("div", { class: "small", style: "margin:6px 0" }, g.paused ? "Paused" : g.headline),
       el("div", { class: "row" },
         el("button", { class: "small", onclick: () => showCheck(g, checks) }, "Check connection"),
-        el("button", { class: "small", onclick: async () => { await api(`/v1/observe/agents/${g.id}/${g.paused ? "resume" : "pause"}`, "POST"); refresh(); } }, g.paused ? "Resume" : "Pause"),
+        el("button", { class: "small", onclick: async () => {
+          try { await api(`/v1/observe/agents/${g.id}/${g.paused ? "resume" : "pause"}`, "POST"); } catch (e) { alert(e.message); }
+          refresh(); } }, g.paused ? "Resume" : "Pause"),
         ["muse", "remote-mcp"].includes(g.kind) ? el("button", { class: "small", onclick: () => newLink(g) }, "New connect link") : null),
       checks));
   }
@@ -313,12 +322,15 @@ async function renderWorkload(slot) {
 }
 async function showCheck(g, box) {
   if (!box.hidden) { box.hidden = true; return; }
-  const c = await api(`/v1/observe/agents/${g.id}/check`);
+  let c;
+  try { c = await api(`/v1/observe/agents/${g.id}/check`); }
+  catch (e) { box.replaceChildren(el("div", { class: "err" }, e.message)); box.hidden = false; return; }
   box.replaceChildren(...c.items.map(i => el("div", {}, el("span", { class: "dot " + i.level }), " ", i.text, i.fix ? el("span", { class: "fix" }, i.fix) : null)));
   box.hidden = false;
 }
 async function newLink(g) {
-  const r = await api(`/v1/observe/agents/${g.id}/pair`, "POST");
+  let r;
+  try { r = await api(`/v1/observe/agents/${g.id}/pair`, "POST"); } catch (e) { alert(e.message); return; }
   showSetup(g.name, g.kind, { setup: r.setup });
 }
 
