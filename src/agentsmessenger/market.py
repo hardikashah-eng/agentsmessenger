@@ -84,6 +84,9 @@ def stars(p: float) -> float:
     return round(1 + 4 * p, 1)
 
 
+NEWCOMER = "a newcomer getting a chance to build a record"  # why an explored newcomer won instead of the best value
+
+
 def _dur(seconds: float) -> str:
     seconds = int(round(seconds))
     return f"{seconds}s" if seconds < 120 else f"{seconds // 60}m{seconds % 60:02d}s"
@@ -271,9 +274,10 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
                       "tokens_est": best.get("tokens_est"), "source": source}
         self.store.save_thread(t)
         self._award(self._thread(t.id), best, ranked, f"Bidding closed ({why}); {len(m['bids'])} bid(s), from {source}")
-        for c in ranked[1:]:
-            self._system(t.id, {"event": "not_awarded", "winner": best["name"]},
-                         f"Not awarded: {best['name']} offered better value.", to=c["agent"])
+        for c in ranked[1:]:  # an explored newcomer won on the newcomer rule, not on value: don't tell the losers it was cheaper
+            self._system(t.id, {"event": "not_awarded", "winner": best["name"], "newcomer": bool(best.get("explored"))},
+                         f"Not awarded: {best['name']} " + (f"was picked as {NEWCOMER}" if best.get("explored") else
+                                                            "offered better value") + ".", to=c["agent"])
         return self._thread(t.id)
 
     def _award(self, t: Thread, best: dict[str, Any], ranked: list[dict[str, Any]], why: str) -> None:
@@ -288,10 +292,11 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
         eta = f", due {t.routing['due_at'][11:16]} UTC ({int(best['eta_s'])}s)" if best.get("eta_s") else ""
         if best.get("tokens_est"):
             eta += f", ~{best['tokens_est']:,} tokens"
+        newcomer = f" It went to {NEWCOMER}, not to the best value." if best.get("explored") else ""
         self._system(t.id, {"event": "awarded", "assigned": best["name"], "price_usd": best["price_usd"],
-                            "rating": best["rating"], "bids": len(t.market.get("bids", {}))},
+                            "rating": best["rating"], "bids": len(t.market.get("bids", {})), "newcomer": bool(best.get("explored"))},
                      f"{why}. Awarded to {best['name']} at {price}{eta}: {best['rating']}★ for {label(t.kind)} "
-                     f"({best['tasks']} tasks). Value = price ÷ chance of passing review.")
+                     f"({best['tasks']} tasks). Value = price ÷ chance of passing review.{newcomer}")
         self._send_work(self._thread(t.id), self._original_request(t), best["agent"], best["capability"])
 
     def tick_market(self, now: datetime) -> list[str]:
