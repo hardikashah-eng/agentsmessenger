@@ -21,13 +21,31 @@ def _number(x: Any, low: float, high: float = math.inf) -> bool:
     return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and low <= x <= high
 
 
-def _pickup(assignment: str, claim: str | None) -> float | None:
+def _timestamp(value: Any, route_id: str) -> datetime:
+    if not isinstance(value, str):
+        raise ValueError(f"route {route_id!r} has a timestamp that is not an ISO-8601 string")
+    # Python 3.10's fromisoformat does not accept the UTC suffix emitted by Pydantic.
+    return datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
+
+
+def _pickup(assignment: Any, claim: Any, route_id: str) -> float | None:
     if not claim:
         return None
-    # Python 3.10's fromisoformat does not accept the UTC suffix emitted by Pydantic.
-    start, end = (datetime.fromisoformat(v[:-1] + "+00:00" if v.endswith("Z") else v) for v in (assignment, claim))
+    start, end = _timestamp(assignment, route_id), _timestamp(claim, route_id)
+    # Subtracting an offset-free time from a UTC one raises TypeError; report it as a bad record instead.
+    if (start.utcoffset() is None) != (end.utcoffset() is None):
+        raise ValueError(f"route {route_id!r} mixes timestamps with and without a UTC offset")
     delta = (end - start).total_seconds()
     return delta if delta >= 0 else None
+
+
+def _candidates(note: Any, thread_id: str) -> list[dict[str, Any]]:
+    """Recorded notes are untrusted JSON: reject shapes that would otherwise raise KeyError or TypeError."""
+    payload = note.get("payload") if isinstance(note, dict) else None
+    candidates = (payload.get("candidates") if isinstance(payload, dict) else None) or []
+    if not isinstance(candidates, list) or any(not isinstance(c, dict) or not isinstance(c.get("agent"), str) for c in candidates):
+        raise ValueError(f"route {thread_id!r} has candidates without a string agent")
+    return candidates
 
 
 def load_routes(path: str, limit: int = 100) -> list[dict[str, Any]]:
@@ -47,10 +65,12 @@ def load_routes(path: str, limit: int = 100) -> list[dict[str, Any]]:
             ORDER BY m.seq DESC LIMIT ?
         """, (limit,)):
             note, thread = json.loads(route["route"]), json.loads(route["current"])
-            candidates = note["payload"].get("candidates") or []
+            candidates = _candidates(note, route["thread_id"])
             if not candidates:
                 continue
             initial = candidates[0]["agent"]
+            if not isinstance(thread, dict) or any(not isinstance(thread.get(k) or {}, dict) for k in ("routing", "verification")):
+                raise ValueError(f"route {route['thread_id']!r} has a malformed thread record")
             routing = thread.get("routing") or {}
             outcomes: dict[str, Any] = {}
             if routing.get("tried") == [initial] and thread.get("owner") == initial:
@@ -66,7 +86,7 @@ def load_routes(path: str, limit: int = 100) -> list[dict[str, Any]]:
                                       ORDER BY seq LIMIT 1""", (route["thread_id"], initial)).fetchone()
                 outcomes[initial] = {"approved": approval,
                                      "cost_usd": route["cost_usd"] if route["agent_id"] == initial else None,
-                                     "pickup_s": _pickup(note["created_at"], claim[0] if claim else None)}
+                                     "pickup_s": _pickup(note.get("created_at"), claim[0] if claim else None, route["thread_id"])}
             out.append({"id": route["thread_id"], "offers": candidates, "outcomes": outcomes,
                         "exact": bool(routing.get("requested_capability")), "snapshot_scope": "recorded_shortlist"})
     return out
