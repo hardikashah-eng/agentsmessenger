@@ -78,7 +78,8 @@ def test_a_bad_timeout_is_refused_before_the_human_is_asked(env, timeout):
 def test_the_approval_prompt_shows_the_default_timeout(env):
     task = FakeTask()
     out = env["handler"]({"prompt": "fix the login bug", "workspace": "repo"}, task)
-    [(question, payload)] = task.asked
+    assert len(task.asked) == 1
+    question, payload = task.asked[0]
     assert "for up to 15 min" in question
     assert payload["timeout_s"] == 900
     assert out.payload["output"] == "done"
@@ -90,7 +91,8 @@ def test_the_approval_prompt_shows_the_default_timeout(env):
 def test_the_approval_prompt_shows_the_timeout_asked_for(env, timeout, shown, seconds):
     task = FakeTask()
     env["handler"]({"prompt": "add tests", "workspace": "repo", "timeout": timeout}, task)
-    [(question, payload)] = task.asked
+    assert len(task.asked) == 1
+    question, payload = task.asked[0]
     assert f"for up to {shown} with" in question
     assert payload["timeout_s"] == seconds
 
