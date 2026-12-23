@@ -105,8 +105,16 @@ async function api(path, method = "GET", body) {
     headers: { "X-AMSG": "1", ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
     body: body !== undefined ? JSON.stringify(body) : undefined });
   const out = await r.json().catch(() => ({}));
-  if (!r.ok) { const e = new Error(out.detail || out.message || r.statusText); e.status = r.status; throw e; }
+  if (!r.ok) { const e = new Error(errorText(out, r.statusText)); e.status = r.status; throw e; }
   return out;
+}
+// The messenger's own errors carry `message`; FastAPI's carry `detail`: a string, or a list of field errors.
+function errorText(body, fallback) {
+  const d = body && body.detail;
+  const field = (x) => (Array.isArray(x.loc) && x.loc.length ? x.loc[x.loc.length - 1] + ": " : "") + x.msg;
+  const detail = Array.isArray(d) ? d.map((x) => (x && x.msg ? field(x) : JSON.stringify(x))).join("; ")
+    : d && typeof d === "object" ? JSON.stringify(d) : d;
+  return (body && body.message) || detail || fallback || "Request failed";
 }
 function copyBox(text, label = "Copy") {
   const b = el("button", { class: "small", onclick: async () => { try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; setTimeout(() => b.textContent = label, 1500); } catch (e) { b.textContent = "Select and copy"; } } }, label);
