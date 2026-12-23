@@ -11,6 +11,7 @@ import ast
 import json
 import os
 import re
+import textwrap
 
 import httpx
 
@@ -19,6 +20,9 @@ from agentsmessenger.agent import Agent, Verdict
 agent = Agent.connect("reviewer", ["verify", "code.review"],
                       vendor="anthropic" if os.environ.get("ANTHROPIC_API_KEY") else "local",
                       description="Checks other agents' work", owner=os.environ.get("AMSG_OWNER", ""))
+
+LOOKS_LIKE_PYTHON = re.compile(r"^\s*(def |class |import |from )", re.M)
+PYTHON_FENCES = ("python", "py", "python3")
 
 
 def llm_review(task: dict, result: dict) -> Verdict:
@@ -37,6 +41,52 @@ def llm_review(task: dict, result: dict) -> Verdict:
     return Verdict(first.strip().upper().startswith("APPROVE"), rest.strip()[:1000])
 
 
+def fenced_blocks(text: str) -> list[tuple[str, str]] | None:
+    """The ``` fenced blocks in markdown text as (language, code), or None when it has no fences.
+    A block left open at the end (truncated output) is dropped."""
+    blocks, lang, lines, fenced = [], None, [], False
+    for line in text.splitlines():
+        mark = line.strip()
+        if mark.startswith("```"):
+            fenced = True
+            if lang is None:
+                lang, lines = mark[3:].strip().lower(), []
+            else:
+                blocks.append((lang, textwrap.dedent("\n".join(lines))))
+                lang = None
+        elif lang is not None:
+            lines.append(line)
+    return blocks if fenced else None
+
+
+def strings_in(value) -> list[str]:
+    """Every string anywhere inside a JSON value."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, list):
+        return [s for v in value for s in strings_in(v)]
+    return []
+
+
+def python_snippets(body: dict) -> list[str]:
+    """The Python in a result payload to compile: fenced python blocks (and untagged ones that look like
+    Python) in any string, plus a top-level string with no fences that looks like Python as a whole.
+    Prose around a fenced block is never compiled."""
+    out = []
+    for value in body.values():
+        for text in strings_in(value):
+            blocks = fenced_blocks(text)
+            if blocks is None:
+                if isinstance(value, str) and LOOKS_LIKE_PYTHON.search(text):
+                    out.append(text)
+                continue
+            out += [code for lang, code in blocks
+                    if lang in PYTHON_FENCES or (not lang and LOOKS_LIKE_PYTHON.search(code))]
+    return out
+
+
 def offline_review(result: dict, category: str | None) -> Verdict:
     body = result.get("payload") or {}
     if not body and not result.get("text"):
@@ -44,13 +94,11 @@ def offline_review(result: dict, category: str | None) -> Verdict:
     if "error" in body:
         return Verdict(False, f"the result reports an error: {body['error']}")
     if category == "code":
-        blob = json.dumps(body)
-        for code in [v for v in body.values() if isinstance(v, str)] + re.findall(r"```(?:python)?\n(.*?)```", blob, re.S):
-            if re.search(r"^\s*(def |class |import |from )", code, re.M):
-                try:
-                    ast.parse(code)
-                except SyntaxError as e:
-                    return Verdict(False, f"the Python code does not compile: {e}")
+        for code in python_snippets(body):
+            try:
+                ast.parse(code)
+            except SyntaxError as e:
+                return Verdict(False, f"the Python code does not compile: {e}")
     return Verdict(True, "basic offline checks passed (non-empty, no error, code compiles); not a full review")
 
 
