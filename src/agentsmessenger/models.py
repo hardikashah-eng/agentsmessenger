@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -253,6 +253,9 @@ class Visibility(str, Enum):
 
 MEMORY_KEY = r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$"
 MAX_MEMORY_BYTES = 64 * 1024
+# Tags ride along in every stub, listing and context pack, outside the value limit and the token estimate,
+# so each one is a short label (like a capability name), not content.
+MAX_TAG_CHARS = 64
 
 
 def estimate_tokens(obj: Any) -> int:
@@ -267,7 +270,8 @@ class MemoryWrite(BaseModel):
     key: str = Field(pattern=MEMORY_KEY, description="unique per owner; writing an existing key updates it")
     value: Any = Field(description="any JSON value")
     summary: str | None = Field(None, max_length=280, description="one line others see instead of the value; generated if omitted")
-    tags: list[str] = Field(default_factory=list, max_length=16)
+    tags: list[Annotated[str, Field(max_length=MAX_TAG_CHARS)]] = Field(
+        default_factory=list, max_length=16, description=f"up to 16 short labels of at most {MAX_TAG_CHARS} characters each")
     visibility: Visibility = Visibility.private
     shared_with: list[str] = Field(default_factory=list, description="agent names or ids (for shared items)")
     threads: list[str] = Field(default_factory=list, description="thread ids whose participants may read it (for shared items)")
