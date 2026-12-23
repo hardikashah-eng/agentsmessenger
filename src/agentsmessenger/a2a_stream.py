@@ -7,6 +7,8 @@ from collections.abc import Iterable, Iterator
 from typing import Any
 
 STOP_STATES = {"completed", "failed", "canceled", "rejected", "input-required", "auth-required"}
+# Terminal A2A states never resume. A later non-terminal state is a task store lagging the stream.
+TERMINAL_STATES = {"completed", "failed", "canceled", "rejected"}
 
 
 def status_name(status: dict[str, Any]) -> str:
@@ -69,6 +71,7 @@ class Timeline:
         self.artifacts: dict[str, dict[str, Any]] = {}
         self._chunks: dict[str, list[Any]] = {}
         self._sent: set[str] = set()
+        self._state_visits: dict[str, int] = {}
 
     def post(self, kind: str, identity: str, data: dict[str, Any]) -> None:
         if not self.task_id:
@@ -110,11 +113,21 @@ class Timeline:
             raise ValueError("A2A lookup task snapshot has no status")
 
     def _ingest_status(self, status: dict[str, Any], *, confirmed: bool) -> None:
+        previous = status_name(self.status) if self.status else ""
         self.status = status
         state = status_name(status)
+        if state == previous:
+            return  # A replayed frame, polled snapshot or resubscribe echo of the state already seen.
         # Intermediate remote state is never the final outcome in the observer.
         if state not in STOP_STATES or not confirmed:
-            self.post("task_status", state, {"state": state, "evidence": "provisional"})
+            # A state reached again after a different one (working, auth-required, working) is a new
+            # update. The first visit keeps the bare state key so restarted handlers still dedup on it.
+            # Once a terminal state was seen, nothing resumes, so a repeat keeps the bare key and dedups.
+            visit = 1
+            if not TERMINAL_STATES & self._state_visits.keys():
+                visit = self._state_visits[state] = self._state_visits.get(state, 0) + 1
+            identity = state if visit == 1 else f"{state}#{visit}"
+            self.post("task_status", identity, {"state": state, "evidence": "provisional"})
 
     def _remember_artifact(self, artifact: dict[str, Any]) -> None:
         art_id = artifact.get("artifactId")
