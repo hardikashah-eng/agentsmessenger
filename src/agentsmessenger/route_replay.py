@@ -89,6 +89,9 @@ def _choose(row: dict[str, Any], strategy: str) -> tuple[str, bool]:
         eta_c = offer.get("credible_eta_s")
         ratio = memo.get("eta_ratio", (eta_c / typical if _number(eta_c, 1e-12) else 1.25) if typical else 1.0)
         load, online, exact = offer.get("load", 0), offer.get("online", False), memo.get("exact", row.get("exact", False))
+        # Recorded snapshots are untrusted JSON: a string such as "false" is truthy and would flip the ranking.
+        if not isinstance(online, bool) or not isinstance(exact, bool):
+            raise ValueError(f"invalid online/exact flags in route {row['id']!r}; expected true or false")
         if not _number(cost, 0) or not _number(chance, 1e-12, 1) or not _number(ratio, 1e-12) or not _number(load, 0):
             raise ValueError(f"invalid ranking features in route {row['id']!r}")
         score = worker_value(cost=cost, pass_chance=chance, load=load, online=online, exact=exact,
