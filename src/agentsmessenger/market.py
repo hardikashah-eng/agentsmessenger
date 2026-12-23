@@ -421,16 +421,18 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
                  (len(tok) >= 3 and sum(x < PADDED for x in tok) / len(tok) >= 0.5)
         if padded:
             out.append("#pads-estimates")  # "on time" only because the estimates are far too generous
+        # "A third or more" is compared in whole counts (3 x hits >= jobs): 1 of 3 is a third, and 0.34 or
+        # 0.66 cut-offs would miss exactly that, the commonest case once a badge has its 3 jobs.
         if len(timed) >= 3:
-            rate = sum(d["on_time"] for d in timed) / len(timed)
-            out += ["#late"] if rate <= 0.66 else ["#on-time"] if rate >= 0.8 and not padded else []
+            late = sum(not d["on_time"] for d in timed)
+            out += ["#late"] if 3 * late >= len(timed) else ["#on-time"] if 5 * late <= len(timed) and not padded else []
         if len(tok) >= 3:
             if sum(abs(x - 1) <= 0.25 for x in tok) / len(tok) >= 0.8:
                 out.append("#accurate-estimates")
-            elif sum(x > 1.25 for x in tok) / len(tok) >= 0.34:
+            elif 3 * sum(x > 1.25 for x in tok) >= len(tok):
                 out.append("#token-heavy")
         costed = [d for d in recent if d["price_usd"] and d["cost_usd"] is not None]
-        if len(costed) >= 3 and sum(d["cost_usd"] > 1.2 * d["price_usd"] for d in costed) / len(costed) >= 0.34:
+        if len(costed) >= 3 and 3 * sum(d["cost_usd"] > 1.2 * d["price_usd"] for d in costed) >= len(costed):
             out.append("#over-budget")
         out += self._price_trait(agent_id, recent)
         return out
@@ -447,9 +449,10 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
             if len(others) < 2 or not statistics.median(others):
                 continue
             ratio = statistics.median(prices) / statistics.median(others)
-            if ratio >= 1.5:
+            # Small tolerance: 0.30 / 0.20 is 1.4999999999999998 in floating point, yet exactly 1.5x.
+            if ratio >= 1.5 - 1e-9:
                 return ["#expensive"]
-            if ratio <= 0.67:
+            if ratio <= 2 / 3 + 1e-9:
                 return ["#budget"]
         return []
 
