@@ -246,12 +246,31 @@ class Agent:
             return
         self._pool.submit(self._run, fn, e, memory)
 
+    def _bid_is_open(self, e: dict[str, Any]) -> bool:
+        """Whether this call for bids still waits for this agent's bid.
+
+        A new process replays its inbox from 0, so without this check a restarted agent ran its custom
+        bid handler (often a model call) again for every auction it was ever invited to, only to have the
+        server refuse the bid. Mirrors check-in's open bid calls: the auction is open, this agent is invited
+        and its sealed bid isn't in yet. If the thread can't be read, bid anyway: the server still refuses."""
+        try:
+            thread = self.client.thread(e["thread_id"])
+        except MessengerError:
+            return True
+        if not isinstance(thread, dict) or "market" not in thread:
+            return True  # no auction state in the answer (an older server or a stand-in client): bid as before
+        m = thread["market"] or {}
+        me = self.me["id"]
+        return m.get("status") == "open" and me in (m.get("invited") or []) and me not in (m.get("bids") or {})
+
     def _bid(self, e: dict[str, Any], route: dict[str, Any]) -> None:
         cap = route.get("capability") or ""
         if cap not in self.handlers and self.default is None:
             return
         try:
             if self.bidder is not None:
+                if not self._bid_is_open(e):
+                    return  # the auction is over or already has this agent's bid: don't price it again
                 out: Any = self.bidder(e.get("payload") or {}, Task(self, e, None, route))
                 if out is None:
                     return
