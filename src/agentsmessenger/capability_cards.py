@@ -38,6 +38,9 @@ def skills_from_a2a(card: dict[str, Any]) -> list[SkillCard]:
     """Capability cards from an A2A Agent Card's `skills` (0.3 camelCase; 1.0 also allows snake_case)."""
     out: dict[str, SkillCard] = {}
     raw = card.get("skills") if isinstance(card.get("skills"), list) else []
+    # Card-level defaults, in either spelling, like the skill-level fields below.
+    default_in = card.get("defaultInputModes", card.get("default_input_modes"))
+    default_out = card.get("defaultOutputModes", card.get("default_output_modes"))
     for s in raw:
         if not isinstance(s, dict) or not s.get("id"):
             continue
@@ -50,8 +53,8 @@ def skills_from_a2a(card: dict[str, Any]) -> list[SkillCard]:
             description=str(s.get("description") or "")[:1000],
             tags=_strings(s.get("tags"), 20),
             examples=_strings(s.get("examples"), 5),
-            input_modes=_strings(s.get("inputModes", s.get("input_modes")) or card.get("defaultInputModes"), 10),
-            output_modes=_strings(s.get("outputModes", s.get("output_modes")) or card.get("defaultOutputModes"), 10),
+            input_modes=_strings(s.get("inputModes", s.get("input_modes")) or default_in, 10),
+            output_modes=_strings(s.get("outputModes", s.get("output_modes")) or default_out, 10),
         )
         if len(out) >= MAX_SKILLS:
             break
