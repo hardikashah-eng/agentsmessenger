@@ -93,7 +93,11 @@ def _choose(row: dict[str, Any], strategy: str) -> tuple[str, bool]:
             raise ValueError(f"invalid ranking features in route {row['id']!r}")
         score = worker_value(cost=cost, pass_chance=chance, load=load, online=online, exact=exact,
                              eta_ratio=ratio, strategy=strategy)
-        ranked.append((round(score, 6), -round(chance, 3), offer.get("name") or offer["agent"], offer["agent"]))
+        # Recorded offers are untrusted: a non-string name would make the tie-break comparison raise TypeError.
+        name = offer.get("name") or offer["agent"]
+        if not isinstance(name, str):
+            raise ValueError(f"invalid offer name in route {row['id']!r}")
+        ranked.append((round(score, 6), -round(chance, 3), name, offer["agent"]))
     return min(ranked)[-1], any(not o.get("replay") for o in offers)
 
 
