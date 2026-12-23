@@ -647,12 +647,18 @@ class Store:
                 [(agent_id, day, cost_usd), ("*", day, cost_usd)])
 
     def spent_on(self, account: str, day: str) -> float:
+        """Dollars counted toward a day's caps, to the micro-dollar like balance(): the running SUM of floats
+        drifts (0.1 + 0.2 reads 0.30000000000000004), and cap checks should see the total the owner is shown."""
         r = self._db.execute("SELECT cost_usd FROM spend_daily WHERE account=? AND day=?", (account, day)).fetchone()
-        return float(r[0]) if r else 0.0
+        return round(float(r[0]), 6) if r else 0.0
 
     def stats(self, agent_id: str) -> dict[str, float]:
+        """An agent's track record. cost_usd is a running float sum, so it is read to the micro-dollar, as
+        balance() and threads' spent_usd are, instead of showing drift such as 0.30000000000000004."""
         r = self._db.execute("SELECT * FROM agent_stats WHERE agent_id=?", (agent_id,)).fetchone()
-        return {k: (r[k] if r else 0) for k in STAT_FIELDS}
+        out = {k: (r[k] if r else 0) for k in STAT_FIELDS}
+        out["cost_usd"] = round(float(out["cost_usd"]), 6)
+        return out
 
     def load(self, agent_id: str) -> int:
         """Threads this agent is assigned to or working on right now."""
