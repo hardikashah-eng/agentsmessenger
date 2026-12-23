@@ -743,6 +743,19 @@ class Store:
         r = self._db.execute("SELECT COALESCE(SUM(delta_usd), 0) FROM ledger WHERE account=?", (account,)).fetchone()
         return round(float(r[0]), 6)
 
+    # ------------------------------------------------------ finished work
+    def threads_finished_since(self, since: datetime, limit: int = 10000) -> list[Thread]:
+        """Done and failed threads last updated at or after `since` (UTC, as utcnow() gives), newest first.
+
+        Reads finished work in a time window directly, so a large live backlog (which leads
+        list_threads, ordered by last update across every state) cannot push it out of the read.
+        """
+        rows = self._db.execute(
+            "SELECT data FROM threads WHERE json_extract(data, '$.state') IN (?, ?) AND updated_at >= ? "
+            "ORDER BY updated_at DESC LIMIT ?",
+            (ThreadState.done.value, ThreadState.failed.value, since.isoformat(), limit)).fetchall()
+        return [Thread.model_validate_json(r[0]) for r in rows]
+
     # --------------------------------------------------------- deliveries
     def record_delivery(self, row: dict[str, Any]) -> None:
         """One finished job: the estimate the agent gave, and what actually happened."""
