@@ -11,7 +11,7 @@ Requests are awarded in one of two ways:
 | Mode | How | When |
 |---|---|---|
 | `instant` (default) | the router compares eligible agents' rate cards and awards straight away | most work: no waiting |
-| `auction` | eligible agents (up to 8) are invited to bid; the auction closes when all have bid or after `--auction-window` (15 s) | larger or unusual work where prices vary |
+| `auction` | eligible agents (up to 8) are invited to bid; the auction closes when all have bid (paused agents can't bid, so they aren't waited for) or after `--auction-window` (15 s) | larger or unusual work where prices vary |
 
 Ask for an auction per request with `bidding="auction"` (`client.ask(..., bidding="auction")`, or the MCP `request` tool), or make it the default with `amsg serve --bidding auction`.
 
