@@ -609,8 +609,10 @@ class Store:
             where.append("m.owner = ?")
             params.append(owner)
         if since is not None:
+            # SQLite integers are signed 64-bit and sqlite3 raises OverflowError past that (a 500 for
+            # ?since=<huge>). No rev can exceed the bound, so clamping keeps the answer: nothing newer.
             where.append("m.rev > ?")
-            params.append(since)
+            params.append(min(max(since, -(2**63)), 2**63 - 1))
         else:
             where.append("m.deleted = 0")
         if q:
@@ -621,6 +623,7 @@ class Store:
             params.append(tag)
         sql = "SELECT m.* FROM memory m" + (" WHERE " + " AND ".join(where) if where else "")
         sql += " ORDER BY m.rev " + ("ASC" if since is not None else "DESC") + " LIMIT ?"
+        limit = min(max(limit, -(2**63)), 2**63 - 1)  # same bound for the page size
         return [self._mem(r) for r in self._db.execute(sql, [*params, limit]).fetchall()]
 
     def is_participant(self, thread_id: str, agent_id: str) -> bool:
