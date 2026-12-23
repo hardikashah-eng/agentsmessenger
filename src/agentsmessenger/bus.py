@@ -215,7 +215,9 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin, CapWar
 
         answered = False
         if env.intent == Intent.ask_human:
-            thread.state = ThreadState.waiting_human
+            # Only an agent pulls the human in: the observer's own ask_human leaves the state alone, so it
+            # can't lift a pause, drop a pending review or block agents on nobody (docs/design/2026-12-23-human-ask-human.md).
+            thread.state = ThreadState.waiting_human if sender is not None else thread.state
         elif sender is None and thread.state == ThreadState.waiting_human:
             thread.state = ThreadState.working if thread.owner else ThreadState.open
             answered = True
