@@ -174,6 +174,7 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
                 {"_clipped": True, "keys": list(request.payload)[:20]}}
         for c in invited:
             call = self._system(t.id, {"kind": "bid_call", "task": task, "type": t.kind, "budget_usd": t.budget_usd,
+                                       "budget_left_usd": self.budget_left(t),  # what a bid may ask for (submit_bid)
                                        "deadline": t.deadline.isoformat() if t.deadline else None,
                                        "closes_at": closes.isoformat(),
                                        "instructions": "Bid with POST /v1/threads/{id}/bids {price_usd, eta_s, plan, "
@@ -209,6 +210,11 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
             raise GuardError("bad_bid", "price_usd must be 0 or more", 422)
         if not self.can_take_work(agent, price_usd):
             raise GuardError("cost_cap_reached", "this bid is more than you have left under your cost cap", 402)
+        left = self.budget_left(t)
+        if left is not None and t.spent_usd > 0 and price_usd > left + 1e-9:
+            # Part of the budget is already spent: name what is left, which is what the bid is checked against.
+            shown = f"${left:.2f}" if round(left, 2) == left else f"${left:.4f}"
+            raise GuardError("over_budget", f"only {shown} of this request's ${t.budget_usd:.2f} budget is left", 422)
         if t.budget_usd is not None and price_usd > t.budget_usd - t.spent_usd + 1e-9:
             raise GuardError("over_budget", f"the budget for this request is ${t.budget_usd:.2f}", 422)
         if t.deadline and eta_s and utcnow() + timedelta(seconds=eta_s) > t.deadline:
@@ -467,6 +473,13 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
         self.store.update_reputation(worker, t.kind or "general", "worker", earned_usd=price)
         t.routing["paid"] = price
         self.store.save_thread(t)
+
+    @staticmethod
+    def budget_left(t: Thread) -> float | None:
+        """What is left of the request's budget (None: no budget). Bids above it are refused."""
+        if t.budget_usd is None:
+            return None
+        return round(max(0.0, t.budget_usd - t.spent_usd), 6)
 
     # ----------------------------------------------------------- rankings
     def leaderboard(self, role: str = "worker") -> dict[str, list[dict[str, Any]]]:
