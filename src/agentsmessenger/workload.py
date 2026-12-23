@@ -68,7 +68,7 @@ class Workload:
             for a in agents}
         threads = self.store.threads_in_states([s.value for s in ThreadState if s not in (ThreadState.done, ThreadState.failed)],
                                                limit=1000)
-        recent = [t for t in self.store.list_threads(500) if t.state in (ThreadState.done, ThreadState.failed)]
+        recent = self.store.threads_finished_since(now - timedelta(days=7))
         for t in threads:
             self._count_live(t, rows, now)
         for t in recent:
