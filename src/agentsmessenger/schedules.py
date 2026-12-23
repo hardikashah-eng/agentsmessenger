@@ -233,8 +233,20 @@ def _clock(h: int, m: int) -> str:
     return f"{(h % 12) or 12}:{m:02d} {'AM' if h < 12 else 'PM'}"
 
 
+def _minute_words(minutes: list[int]) -> str:
+    """When in each hour a rule that runs every hour runs: "Every 15 minutes", or the minutes themselves.
+
+    Only evenly spaced minutes are "every N minutes"; :00 and :05 (cron "0,5 * * * *") are two runs five minutes
+    apart and then a 55-minute wait, not "every 30 minutes"."""
+    mins = sorted(set(minutes))
+    if len(mins) > 1 and 60 % len(mins) == 0 and mins == list(range(mins[0], 60, 60 // len(mins))):
+        return f"Every {60 // len(mins)} minutes" + (f" from :{mins[0]:02d}" if mins[0] else "")
+    return "Every hour at " + ", ".join(f":{m:02d}" for m in mins)
+
+
 def _every_n_hours(rule: Rule) -> bool:
-    if rule.minutes != [0] or len(rule.hours) < 2 or rule.weekdays is not None or rule.days_of_month is not None:
+    if rule.minutes != [0] or len(rule.hours) < 2 or rule.weekdays is not None or rule.days_of_month is not None \
+            or rule.months is not None:  # "Every 6 hours" would leave out the months it is limited to
         return False
     step = 24 // len(rule.hours)
     return rule.hours == list(range(0, 24, step))
@@ -243,9 +255,7 @@ def _every_n_hours(rule: Rule) -> bool:
 def describe(rule: Rule) -> str:
     """A short plain-language reading of a rule, to show back to the owner."""
     if len(rule.hours) == 24 and rule.weekdays is None and rule.days_of_month is None and rule.months is None:
-        if len(rule.minutes) == 1:
-            return f"Every hour at :{rule.minutes[0]:02d}"
-        return f"Every {60 // len(rule.minutes)} minutes" if 60 % len(rule.minutes) == 0 else "Several times an hour"
+        return _minute_words(rule.minutes)
     if _every_n_hours(rule):
         return f"Every {24 // len(rule.hours)} hours"
     times = ", ".join(_clock(h, m) for h in rule.hours for m in rule.minutes)
