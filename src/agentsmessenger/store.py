@@ -314,8 +314,11 @@ class Store:
 
     # ------------------------------------------------------------ pairing
     def save_pairing(self, code: str, agent_id: str, expires_at: datetime) -> None:
+        # Sweep expired links only for agents that no longer need them. An agent that never connected keeps its
+        # one expired row, so its home check still says the link expired instead of "Hasn't connected yet".
         with self._lock, self._db:
-            self._db.execute("DELETE FROM pairings WHERE agent_id=? OR expires_at < ?", (agent_id, utcnow().isoformat()))
+            self._db.execute("DELETE FROM pairings WHERE agent_id=? OR (expires_at < ? AND agent_id NOT IN "
+                             "(SELECT id FROM agents WHERE last_seen IS NULL))", (agent_id, utcnow().isoformat()))
             self._db.execute("INSERT INTO pairings(code_hash, agent_id, expires_at) VALUES (?,?,?)",
                              (_hash(code), agent_id, expires_at.isoformat()))
 
