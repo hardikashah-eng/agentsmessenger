@@ -51,8 +51,9 @@ def test_an_empty_key_stored_before_the_fix_does_not_block_new_messages(tmp_path
     bus.register(AgentCard(name="bob", capabilities=["y"]))
     first = bus.send(alice, EnvelopeIn(intent=Intent.request, to=Address(agent="bob")))
     # A database written before the fix may already hold "" as one of this sender's keys.
-    with closing(sqlite3.connect(path)) as db, db:
-        db.execute("UPDATE messages SET idem_key='' WHERE seq=?", (first.seq,))
+    with closing(sqlite3.connect(path)) as db:
+        with db:
+            db.execute("UPDATE messages SET idem_key='' WHERE seq=?", (first.seq,))
     later = bus.send(alice, EnvelopeIn(intent=Intent.inform, thread_id=first.thread_id, text="later",
                                        idempotency_key=""))
     assert later.seq > first.seq
