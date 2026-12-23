@@ -55,6 +55,8 @@ CREATE TABLE IF NOT EXISTS oauth_tokens (
   scope TEXT NOT NULL DEFAULT '',
   expires_at TEXT NOT NULL
 );
+-- oauth_status() reads each agent's newest expiry per kind on every home check.
+CREATE INDEX IF NOT EXISTS ix_oauth_tokens_agent ON oauth_tokens(agent_id, kind, expires_at);
 CREATE TABLE IF NOT EXISTS capabilities (
   agent_id TEXT NOT NULL,
   capability TEXT NOT NULL,
@@ -391,6 +393,11 @@ class Store:
         with self._lock, self._db:
             self._db.execute("INSERT INTO oauth_tokens(token_hash, kind, client_id, agent_id, scope, expires_at) "
                              "VALUES (?,?,?,?,?,?)", (_hash(token), kind, client_id, agent_id, scope, expires_at.isoformat()))
+            # Each refresh issues a new access token, so expired ones would pile up forever. Drop them,
+            # but keep the newest row of this kind so oauth_status() still knows the agent signed in once.
+            self._db.execute("DELETE FROM oauth_tokens WHERE agent_id=? AND kind=? AND expires_at <= ? AND token_hash <> "
+                             "(SELECT token_hash FROM oauth_tokens WHERE agent_id=? AND kind=? ORDER BY expires_at DESC LIMIT 1)",
+                             (agent_id, kind, utcnow().isoformat(), agent_id, kind))
 
     def oauth_take_refresh(self, token: str, client_id: str) -> dict[str, Any] | None:
         """Refresh tokens rotate: using one deletes it."""
