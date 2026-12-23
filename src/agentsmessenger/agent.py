@@ -269,7 +269,26 @@ class Agent:
         except MessengerError:
             pass  # bidding closed or not allowed; nothing to do
 
+    def _review_is_pending(self, e: dict[str, Any]) -> bool:
+        """Whether this review request is still waiting for this agent's verdict.
+
+        Reviewers don't claim, and a new process replays its inbox from 0, so without this check a restarted
+        reviewer re-ran (and paid for) every review it had already decided. Mirrors the server's own test for
+        accepting a verdict. If the thread can't be read, review anyway: the server still ignores a stale verdict."""
+        try:
+            thread = self.client.thread(e["thread_id"])
+        except MessengerError:
+            return True
+        if not isinstance(thread, dict) or "verification" not in thread:
+            return True  # no review state in the answer (an older server or a stand-in client): review as before
+        v = thread["verification"] or {}
+        if v.get("status") != "pending" or v.get("verifier") != self.me["id"]:
+            return False
+        return v.get("request_seq") in (None, e["seq"])
+
     def _review(self, fn: Handler, e: dict[str, Any], memory: list[dict[str, Any]], route: dict[str, Any]) -> None:
+        if not self._review_is_pending(e):
+            return
         task = Task(self, e, memory, route)
         try:
             out: Any = fn(task.payload, task)
