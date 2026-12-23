@@ -166,6 +166,16 @@ REP_COUNTERS = ("tasks", "approved", "rejected", "failed", "earned_usd")
 STAT_FIELDS = ("assigned", "approved", "rejected", "failed", "timeouts", "reviews", "cost_usd")
 ACTIVE_STATES = ("claimed", "working", "verifying")
 
+# SQLite integers are signed 64-bit; the sqlite3 module raises OverflowError for a Python int outside that range.
+_SQLITE_INT_MIN = -(2**63)
+_SQLITE_INT_MAX = 2**63 - 1
+
+
+def _sql_int(n: int) -> int:
+    """`n` clamped into SQLite's INTEGER range. A client's read cursor or limit past it then acts as the nearest
+    bound (a cursor past every seq reads an empty page) instead of raising OverflowError, which surfaced as a 500."""
+    return min(max(n, _SQLITE_INT_MIN), _SQLITE_INT_MAX)
+
 
 def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
@@ -600,6 +610,7 @@ class Store:
         return Envelope(**json.loads(data), seq=seq)
 
     def thread_messages(self, thread_id: str, after: int = 0, limit: int = 500) -> list[Envelope]:
+        after, limit = _sql_int(after), _sql_int(limit)
         rows = self._db.execute(
             "SELECT seq, data FROM messages WHERE thread_id=? AND seq>? ORDER BY seq LIMIT ?",
             (thread_id, after, limit),
@@ -650,6 +661,7 @@ class Store:
         """Messages for this agent: addressed to it, to one of its capabilities
         (while the thread is unclaimed or claimed by it), or posted into a
         thread it participates in. Its own messages are excluded."""
+        after, limit = _sql_int(after), _sql_int(limit)
         caps = self.capabilities_of(agent_id)
         cap_clause = f" OR m.to_capability IN ({','.join('?' * len(caps))})" if caps else ""
         sql = f"""
@@ -690,6 +702,7 @@ class Store:
         return cache[thread_id]
 
     def messages_since(self, after: int, limit: int = 200) -> Iterable[Envelope]:
+        after, limit = _sql_int(after), _sql_int(limit)
         rows = self._db.execute("SELECT seq, data FROM messages WHERE seq>? ORDER BY seq LIMIT ?", (after, limit)).fetchall()
         return [self._env(r) for r in rows]
 
