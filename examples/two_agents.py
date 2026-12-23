@@ -18,6 +18,7 @@ from agentsmessenger import Client, MessengerError
 
 URL = os.environ.get("AMSG_URL", "http://127.0.0.1:8765")
 OBS = os.environ["AMSG_OBSERVER_TOKEN"]
+RESULT_TIMEOUT_S = 10.0  # how long main() waits for the summarizer's result
 
 
 def register(name, caps, vendor):
@@ -53,30 +54,46 @@ def summarizer_agent(client: Client, stop: threading.Event):
     client.listen(handle, wait=2, stop=stop.is_set)
 
 
+def wait_for_result(client: Client, thread_id: str, timeout: float = 10.0, poll: float = 0.25) -> dict:
+    """Poll the thread until a result is posted or it ends, then return its context pack.
+
+    Don't wait for "done": the messenger has the result checked first (by a reviewer agent, or by
+    you in the viewer when none is running), and the thread stays "verifying" until then."""
+    deadline = time.monotonic() + timeout
+    while True:
+        ctx = client.context(thread_id)
+        if ctx["latest_results"] or ctx["thread"]["state"] in ("done", "failed") or time.monotonic() >= deadline:
+            return ctx
+        time.sleep(poll)
+
+
 def main():
     planner = register("planner", [], vendor="anthropic")
     summarizer = register("summarizer", ["text.summarize"], vendor="local")
+    summarizer_id = summarizer.me()["id"]
 
     stop = threading.Event()
     threading.Thread(target=summarizer_agent, args=(summarizer, stop), daemon=True).start()
 
     print("Directory:", [a["name"] for a in planner.find("text.summarize")])
-    req = planner.request(
-        "text.summarize",
-        {"text": "Agent native messaging treats agents as the primary users. Humans observe, "
-                 "step in when asked, and can pause anything. Messages are typed envelopes."},
+    # Address the summarizer this run started. Asking the capability lets the router pick any agent that
+    # offers it, such as the "summarizer" an earlier run registered, which nobody is running any more.
+    req = planner.send(
+        "request", to_agent=summarizer_id,
+        payload={"text": "Agent native messaging treats agents as the primary users. Humans observe, "
+                         "step in when asked, and can pause anything. Messages are typed envelopes."},
         subject="Summarize the design note", budget_usd=0.10,
     )
     tid = req["thread_id"]
-    for _ in range(40):
-        if planner.thread(tid)["state"] == "done":
-            break
-        time.sleep(0.25)
-    ctx = planner.context(tid)
-    print(ctx["summary"])
-    print("Result:", ctx["latest_results"][-1]["payload"])
+    ctx = wait_for_result(planner, tid, timeout=RESULT_TIMEOUT_S)
     stop.set()
+    print(ctx["summary"])
+    if not ctx["latest_results"]:
+        print(f"No result yet (thread {tid} is {ctx['thread']['state']}); open the viewer to see where it stands.")
+        return 1
+    print("Result:", ctx["latest_results"][-1]["payload"])
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
