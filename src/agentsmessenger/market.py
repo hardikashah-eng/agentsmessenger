@@ -470,7 +470,7 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
 
     # ----------------------------------------------------------- rankings
     def leaderboard(self, role: str = "worker") -> dict[str, list[dict[str, Any]]]:
-        """Per type of work: agents ranked by rating (only agents with finished tasks of that type)."""
+        """Per type of work: agents ranked by rating (only agents with finished tasks of that type get a rank)."""
         names = {a.id: a for a in self.store.list_agents()}
         boards: dict[str, list[dict[str, Any]]] = {}
         for r in self.store.all_reputation():
@@ -484,9 +484,12 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
                 "tasks": r["tasks"], "approved": r["approved"], "rejected": r["rejected"], "failed": r["failed"],
                 "earned_usd": round(r["earned_usd"], 6), "new": r["tasks"] < self.market.probation_tasks})
         for rows in boards.values():
-            rows.sort(key=lambda x: (-x["chance"], -x["tasks"], x["name"]))
+            # Only rows with counted tasks get a rank (the ones badges show), so the numbers have no gaps. A reviewer
+            # can have a rating but no counted reviews (rated only through an owner's sign-off): it stays listed, last,
+            # with rank None, instead of taking a number that no badge shows.
+            rows.sort(key=lambda x: (not x["tasks"], -x["chance"], -x["tasks"], x["name"]))
             for i, row in enumerate(rows, 1):
-                row["rank"] = i
+                row["rank"] = i if row["tasks"] else None
         return boards
 
     def badges(self) -> dict[str, list[str]]:
@@ -497,7 +500,7 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
                 out.setdefault(row["agent"], []).append((row["rank"], f"#{row['rank']} {label(kind)}"))
         for kind, rows in self.leaderboard("reviewer").items():
             for row in rows:
-                if row["tasks"]:
+                if row["rank"]:
                     out.setdefault(row["agent"], []).append((row["rank"], f"#{row['rank']} reviewing {label(kind)}"))
         ranked = {a: [b for _, b in sorted(v)] for a, v in out.items()}
         for a in self.store.list_agents():
