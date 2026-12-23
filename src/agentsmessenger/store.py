@@ -12,6 +12,7 @@ from datetime import datetime
 from typing import Any, Iterable
 
 from .models import AgentCard, AgentRecord, Envelope, EnvelopeIn, MemoryItem, Thread, ThreadState, utcnow
+from .guards import GuardError
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS agents (
@@ -186,6 +187,13 @@ class _Result:
         return iter(self._rows)
 
 
+def _raise_if_name_taken(err: sqlite3.IntegrityError, name: str) -> None:
+    """The bus checks a name is free before it writes, but two requests can both pass that check; the
+    UNIQUE index then refuses the second write. Report that the way the check would have (409 name_taken)."""
+    if "agents.name" in str(err):
+        raise GuardError("name_taken", f"an agent named {name!r} already exists") from err
+
+
 class _LockedConn:
     """One SQLite connection shared across server threads, serialized by a lock."""
 
@@ -239,25 +247,33 @@ class Store:
         token = "am_" + secrets.token_urlsafe(32)
         agent_id = "agt_" + uuid.uuid4().hex[:12]
         now = utcnow()
-        with self._lock, self._db:
-            self._db.execute(
-                "INSERT INTO agents(id, name, card, token_hash, registered_at) VALUES (?,?,?,?,?)",
-                (agent_id, card.name, card.model_dump_json(), _hash(token), now.isoformat()),
-            )
-            self._db.executemany(
-                "INSERT INTO capabilities(agent_id, capability) VALUES (?,?)",
-                [(agent_id, c) for c in card.capabilities],
-            )
+        try:
+            with self._lock, self._db:
+                self._db.execute(
+                    "INSERT INTO agents(id, name, card, token_hash, registered_at) VALUES (?,?,?,?,?)",
+                    (agent_id, card.name, card.model_dump_json(), _hash(token), now.isoformat()),
+                )
+                self._db.executemany(
+                    "INSERT INTO capabilities(agent_id, capability) VALUES (?,?)",
+                    [(agent_id, c) for c in card.capabilities],
+                )
+        except sqlite3.IntegrityError as e:
+            _raise_if_name_taken(e, card.name)
+            raise
         return self.get_agent(agent_id), token  # type: ignore[return-value]
 
     def update_card(self, agent_id: str, card: AgentCard) -> AgentRecord:
-        with self._lock, self._db:
-            self._db.execute("UPDATE agents SET card=?, name=? WHERE id=?", (card.model_dump_json(), card.name, agent_id))
-            self._db.execute("DELETE FROM capabilities WHERE agent_id=?", (agent_id,))
-            self._db.executemany(
-                "INSERT INTO capabilities(agent_id, capability) VALUES (?,?)",
-                [(agent_id, c) for c in card.capabilities],
-            )
+        try:
+            with self._lock, self._db:
+                self._db.execute("UPDATE agents SET card=?, name=? WHERE id=?", (card.model_dump_json(), card.name, agent_id))
+                self._db.execute("DELETE FROM capabilities WHERE agent_id=?", (agent_id,))
+                self._db.executemany(
+                    "INSERT INTO capabilities(agent_id, capability) VALUES (?,?)",
+                    [(agent_id, c) for c in card.capabilities],
+                )
+        except sqlite3.IntegrityError as e:
+            _raise_if_name_taken(e, card.name)
+            raise
         return self.get_agent(agent_id)  # type: ignore[return-value]
 
     def _agent_from_row(self, r: sqlite3.Row) -> AgentRecord:
