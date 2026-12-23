@@ -476,10 +476,13 @@ class Store:
         data: dict[str, Any] = env_in.model_dump(mode="json")
         data.update(thread_id=thread_id, sender=sender, sender_kind=sender_kind,
                     created_at=utcnow().isoformat(), verified=verified)
+        # An empty key is no key: the bus only looks up non-empty keys, so storing "" would make the sender's
+        # second message with an empty key fail on UNIQUE(sender, idem_key) instead of being sent.
+        idem_key = env_in.idempotency_key or None
         with self._lock, self._db:
             cur = self._db.execute(
                 "INSERT INTO messages(thread_id, sender, to_agent, to_capability, idem_key, data) VALUES (?,?,?,?,?,?)",
-                (thread_id, sender, to_agent_id or env_in.to.agent, env_in.to.capability, env_in.idempotency_key, json.dumps(data)),
+                (thread_id, sender, to_agent_id or env_in.to.agent, env_in.to.capability, idem_key, json.dumps(data)),
             )
             seq = cur.lastrowid
             env = Envelope(**data, seq=seq)
