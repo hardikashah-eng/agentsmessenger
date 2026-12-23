@@ -20,10 +20,10 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any, Callable
+from typing import Annotated, Any, Callable
 
 from fastapi import Depends, FastAPI
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from .bus import HUMAN, SYSTEM, Bus, NotFound
 from .guards import GuardError
@@ -50,18 +50,29 @@ class NoSteps(GuardError):
 
 
 class StepIn(BaseModel):
-    text: str = Field(min_length=3, max_length=4000)
+    # Checked after trimming spaces, so a blank or too-short step is refused (422), never sent as an empty request.
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=4000)]
     depends_on: list[int] = Field(default_factory=list, description="1-based numbers of earlier steps this one needs")
 
 
 class PlanIn(BaseModel):
     text: str = Field(min_length=3, max_length=20_000, description="the whole ask, in plain words")
-    steps: list[StepIn | str] | None = Field(None, max_length=MAX_STEPS, description="explicit steps; omit to split the text")
+    # A step written as a plain string gets the same checks as StepIn.text: before, a short one passed here and
+    # crashed plan_steps with a 500.
+    steps: list[StepIn | Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=4000)]] | None = \
+        Field(None, max_length=MAX_STEPS, description="explicit steps; omit to split the text")
     mode: str = Field("auto", pattern="^(auto|parallel|sequential)$",
                       description="auto: infer from the wording; parallel: all at once; sequential: one after another")
     merge: str = Field("agent", pattern="^(agent|stitch)$",
                        description="agent: an agent combines the results into one answer; stitch: list them as they are")
     prefer: str | None = Field(None, pattern="^(balanced|cheapest|quality|fastest)$")
+
+    @field_validator("text")
+    @classmethod
+    def _text(cls, v: str) -> str:
+        if len(v.strip()) < 3:  # the plan's subject is the ask's first line: blank text left it without one
+            raise ValueError("say what you want done, in at least 3 characters")
+        return v
 
     @field_validator("steps")
     @classmethod
