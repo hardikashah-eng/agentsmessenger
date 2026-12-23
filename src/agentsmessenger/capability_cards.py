@@ -24,8 +24,10 @@ MODE_LABEL = {"text/plain": "text", "application/json": "structured data", "appl
 
 
 def capability_id(raw: str) -> str:
-    """A skill id as a capability name: no spaces, at most 64 characters."""
-    return re.sub(r"[^A-Za-z0-9._-]+", "-", raw.strip()).strip("-")[:64]
+    """A skill id as a capability name: no spaces, at most 64 characters, no `-` at either end.
+
+    Trims `-` again after the 64-character cut, so the cut can't leave a dash at the end."""
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", raw.strip()).strip("-")[:64].strip("-")
 
 
 def _strings(value: Any, limit: int) -> list[str]:
