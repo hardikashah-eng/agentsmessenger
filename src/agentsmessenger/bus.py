@@ -479,6 +479,8 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
 # ---------------------------------------------------------- token budgets
 
 CLIP_MIN_TOKENS = 50  # payloads at least this large may be replaced by stubs
+CLIP_TEXT_CHARS = 200  # prose kept from a clipped message
+CLIP_MARK = "..."
 
 
 def _measured(pack: ContextPack) -> ContextPack:
@@ -486,19 +488,40 @@ def _measured(pack: ContextPack) -> ContextPack:
     return pack
 
 
+def _big_payload(env: Envelope) -> bool:
+    return estimate_tokens(env.payload) > CLIP_MIN_TOKENS and not env.payload.get("_clipped")
+
+
+def _long_text(env: Envelope) -> bool:
+    # Only text that clipping actually shortens; a clipped text is never clipped again.
+    return len(env.text or "") > CLIP_TEXT_CHARS + len(CLIP_MARK)
+
+
+def _clippable(env: Envelope) -> bool:
+    """Whether clipping would make this envelope smaller: a large payload, long prose, or both.
+    Results and requests are often written as prose with a small payload."""
+    return _big_payload(env) or _long_text(env)
+
+
+def _bulk(env: Envelope) -> int:
+    return estimate_tokens(env.payload) + estimate_tokens(env.text or "")
+
+
 def _clip(env: Envelope) -> Envelope:
-    keys = list(env.payload)[:10]
-    return env.model_copy(update={
-        "payload": {"_clipped": True, "keys": keys, "tokens": estimate_tokens(env.payload)},
-        "text": (env.text[:200] + "...") if env.text and len(env.text) > 200 else env.text,
-    })
+    """Replace a large payload with a stub (keys + size) and cut long text; small payloads stay as they are."""
+    update: dict[str, Any] = {}
+    if _big_payload(env):
+        update["payload"] = {"_clipped": True, "keys": list(env.payload)[:10], "tokens": estimate_tokens(env.payload)}
+    if _long_text(env):
+        update["text"] = (env.text or "")[:CLIP_TEXT_CHARS] + CLIP_MARK
+    return env.model_copy(update=update)
 
 
 def fit_to_budget(pack: ContextPack, max_tokens: int) -> ContextPack:
     """Shrink a context pack until it fits, cheapest losses first:
-    1. replace large payloads in recent messages with stubs (keys + size),
+    1. clip recent messages: large payloads become stubs (keys + size), long text is cut,
     2. drop the oldest recent messages,
-    3. clip large payloads in open requests and latest results,
+    3. clip open requests and latest results the same way,
     4. drop memory stubs beyond the newest five.
     The thread summary and the open requests themselves are always kept."""
     omitted: dict[str, int] = {}
@@ -508,10 +531,10 @@ def fit_to_budget(pack: ContextPack, max_tokens: int) -> ContextPack:
 
     if size() <= max_tokens:
         return pack
-    for d in sorted(pack.recent, key=lambda d: -estimate_tokens(d.envelope.payload)):
+    for d in sorted(pack.recent, key=lambda d: -_bulk(d.envelope)):
         if size() <= max_tokens:
             break
-        if not d.clipped and estimate_tokens(d.envelope.payload) > CLIP_MIN_TOKENS:
+        if not d.clipped and _clippable(d.envelope):
             d.envelope, d.clipped = _clip(d.envelope), True
             omitted["clipped_payloads"] = omitted.get("clipped_payloads", 0) + 1
     while pack.recent and size() > max_tokens:
@@ -521,7 +544,7 @@ def fit_to_budget(pack: ContextPack, max_tokens: int) -> ContextPack:
         for i, e in enumerate(group):
             if size() <= max_tokens:
                 break
-            if estimate_tokens(e.payload) > CLIP_MIN_TOKENS and not e.payload.get("_clipped"):
+            if _clippable(e):
                 group[i] = _clip(e)
                 omitted["clipped_payloads"] = omitted.get("clipped_payloads", 0) + 1
     while len(pack.memory) > 5 and size() > max_tokens:
