@@ -17,6 +17,13 @@ HUMAN = "human"
 # Cloud apps that sign in with OAuth: what the owner calls the app, and what they added there.
 OAUTH_APPS = {"dots": ("ChatGPT", "plugin"), "gemini": ("Gemini", "custom app")}
 LIVE = (ThreadState.open, ThreadState.claimed, ThreadState.working, ThreadState.verifying, ThreadState.paused)
+WAITS_ON_YOU = (ThreadState.waiting_human.value, ThreadState.verifying.value)
+
+
+def waits_on_you(t: Thread) -> bool:
+    """An agent's question for the owner, or a result only the owner checks (or signs off)."""
+    return t.state == ThreadState.waiting_human or \
+        (t.state == ThreadState.verifying and t.verification.get("verifier") in (None, HUMAN))
 
 
 def ago(when: datetime | None, now: datetime | None = None) -> str:
@@ -101,13 +108,18 @@ class Home:
 
     def summary(self) -> dict[str, Any]:
         threads = self.store.list_threads(200)
+        # What waits on the owner comes from every thread, not only the 200 changed last: the notifier reports
+        # each one and links here, and a question that scrolled out of that window would never be answered.
+        # Older threads sort after all 200, so newest-first order holds.
+        shown = {t.id for t in threads}
+        threads += [t for t in self.store.threads_in_states_newest_first(WAITS_ON_YOU) if t.id not in shown and waits_on_you(t)]
         waiting, progress, done = [], [], []
         for t in threads:
             row = self._row(t)
             if t.state == ThreadState.waiting_human:
                 q = self._last(t, Intent.ask_human)
                 waiting.append({**row, "type": "question", "question": _text(q) or "An agent needs your input."})
-            elif t.state == ThreadState.verifying and t.verification.get("verifier") in (None, HUMAN):
+            elif waits_on_you(t):
                 waiting.append({**row, "type": "approve", "result": _text(self._last(t, Intent.result))})
             elif t.state in LIVE:
                 progress.append(row)
