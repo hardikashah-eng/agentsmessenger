@@ -261,7 +261,9 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
                 return self._done_needs_review(agent, t)
             if agent is None and t.verification.get("status") == "pending":
                 t.verification["status"] = "overridden"
-            if agent is not None and agent.id == t.owner and not self.router.verify:
+            # Credit (and pay) only a move that can happen: a failed thread can't become done, and a refused
+            # move must not count the approval again on every retry.
+            if agent is not None and agent.id == t.owner and not self.router.verify and state in TRANSITIONS[t.state]:
                 self.store.bump_stats(agent.id, approved=1)
                 self.store.update_reputation(agent.id, t.kind or "general", "worker", tasks=1)
                 if t.routing.get("assigned_at"):
@@ -269,7 +271,8 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
                     t = self._thread(thread_id)
                 self.settle(t, agent.id)
                 t = self._thread(thread_id)
-        if state == ThreadState.failed and agent is not None and agent.id == t.owner and t.routing.get("request_seq"):
+        if state == ThreadState.failed and agent is not None and agent.id == t.owner and t.routing.get("request_seq") \
+                and state in TRANSITIONS[t.state]:  # a done thread can't fail; don't count a failure it refuses
             self.store.bump_stats(agent.id, failed=1)
             self.record_failure(t, agent.id)
             if self.router.enabled and t.state not in TERMINAL:
