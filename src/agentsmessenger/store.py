@@ -221,6 +221,17 @@ class _LockedConn:
             self._lock.release()
 
 
+SQLITE_INT_RANGE = (-(2 ** 63), 2 ** 63 - 1)
+
+
+def _fits_sqlite(v: Any) -> Any:
+    """`v`, or None for an integer SQLite can't store (it holds signed 64-bit integers; past that sqlite3
+    raises OverflowError). For numbers agents report without an upper bound, such as token counts."""
+    if isinstance(v, int) and not isinstance(v, bool) and not SQLITE_INT_RANGE[0] <= v <= SQLITE_INT_RANGE[1]:
+        return None
+    return v
+
+
 class Store:
     def __init__(self, path: str = ":memory:") -> None:
         self._lock = threading.RLock()
@@ -745,12 +756,16 @@ class Store:
 
     # --------------------------------------------------------- deliveries
     def record_delivery(self, row: dict[str, Any]) -> None:
-        """One finished job: the estimate the agent gave, and what actually happened."""
+        """One finished job: the estimate the agent gave, and what actually happened.
+
+        Token counts come from agents (bid and card estimates, `tokens_used` on each message) with no upper bound.
+        A count too large for SQLite is kept as unknown: failing the write would leave the job unable to finish,
+        and its approval would be counted again on every retry."""
         cols = ("thread_id", "agent_id", "kind", "at", "price_usd", "cost_usd", "eta_s", "took_s",
                 "tokens_est", "tokens_used", "on_time")
         with self._lock, self._db:
             self._db.execute(f"INSERT OR REPLACE INTO deliveries({', '.join(cols)}) VALUES ({','.join('?' * len(cols))})",
-                             [row.get(c) for c in cols])
+                             [_fits_sqlite(row.get(c)) for c in cols])
 
     def deliveries(self, agent_id: str | None = None, kind: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
         where, params = [], []
