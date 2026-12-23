@@ -226,6 +226,8 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
         if agent.paused:
             raise GuardError("agent_paused", "this agent has been paused", 423)
         if t.owner == agent.id:
+            if t.state in TERMINAL or t.state == ThreadState.verifying:  # handed in or closed: not to be redone
+                raise GuardError("already_claimed", f"you already handed this thread in; it is {t.state.value}")
             return t
         self.refuse_capped_claim(agent, t)
         if t.state != ThreadState.open or t.owner:
