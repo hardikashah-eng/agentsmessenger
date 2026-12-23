@@ -372,7 +372,9 @@ class Store:
         return bool(secret) and secrets.compare_digest(_hash(secret), client["_secret_hash"])  # type: ignore[arg-type]
 
     def oauth_save_code(self, code: str, data: dict[str, Any], expires_at: datetime) -> None:
+        """Also sweeps expired codes, so consents the app never exchanged don't pile up."""
         with self._lock, self._db:
+            self._db.execute("DELETE FROM oauth_codes WHERE expires_at < ?", (utcnow().isoformat(),))
             self._db.execute("INSERT INTO oauth_codes(code_hash, data, expires_at) VALUES (?,?,?)",
                              (_hash(code), json.dumps(data), expires_at.isoformat()))
 
