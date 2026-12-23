@@ -217,8 +217,8 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
                                "eta_at": (now + timedelta(seconds=eta_s)).isoformat() if eta_s else None,
                                "plan": plan[:1000], "confidence": confidence, "at": now.isoformat()}
         self.store.save_thread(t)
-        if set(m["bids"]) >= set(m["invited"]):
-            self.close_auction(self._thread(t.id), "every invited agent bid")
+        if self.bidding_settled(m):
+            self.close_auction(self._thread(t.id), "every invited agent that can bid has bid")
         return {"accepted": True, "closes_at": m["closes_at"], "bids_so_far": len(m["bids"])}
 
     def close_auction(self, t: Thread, why: str) -> Thread:
@@ -294,8 +294,23 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
                      f"({best['tasks']} tasks). Value = price ÷ chance of passing review.")
         self._send_work(self._thread(t.id), self._original_request(t), best["agent"], best["capability"])
 
-    def tick_market(self, now: datetime) -> list[str]:
+    def bidding_settled(self, m: dict[str, Any]) -> bool:
+        """Every invited agent that can still bid has bid. A paused or removed agent can't bid (and is left out of
+        the award anyway), so the auction doesn't wait the whole window for it."""
+        able = {aid for aid in m.get("invited", []) if (a := self.store.get_agent(aid)) is not None and not a.paused}
+        return able <= set(m.get("bids", {}))
+
+    def close_settled_auctions(self) -> list[str]:
+        """Close auctions with nobody left to wait for, e.g. the invitees that hadn't bid were paused since."""
         acted = []
+        for t in self.store.threads_in_states(["open"]):
+            if t.market.get("status") == "open" and self.bidding_settled(t.market):
+                self.close_auction(t, "every invited agent that can bid has bid")
+                acted.append(t.id)
+        return acted
+
+    def tick_market(self, now: datetime) -> list[str]:
+        acted = self.close_settled_auctions()
         for t in self.store.threads_in_states(["open"]):
             if t.market.get("status") == "open" and now >= datetime.fromisoformat(t.market["closes_at"]):
                 self.close_auction(t, "the bidding window ended")
