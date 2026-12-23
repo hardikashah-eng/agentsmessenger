@@ -8,6 +8,7 @@ payload: {"payee": "City Utilities", "amount": 84.12, "currency": "USD", "memo":
 """
 
 import json
+import math
 import os
 import time
 from pathlib import Path
@@ -23,8 +24,8 @@ agent = Agent.connect("payments", ["payment.pay"], vendor="local",
 def pay(payload, task):
     payee, amount = payload["payee"], float(payload["amount"])
     currency = payload.get("currency", "USD")
-    if amount <= 0:
-        raise ValueError("amount must be positive")
+    if not math.isfinite(amount) or amount <= 0:  # float("nan") <= 0 is False, and "inf" or "1e999" parse to infinity
+        raise ValueError("amount must be a positive, finite number")
     if not task.confirm(f"Pay {amount:.2f} {currency} to {payee}?", payee=payee, amount=amount, currency=currency):
         raise HumanDeclined("payment not approved")
     LEDGER.parent.mkdir(parents=True, exist_ok=True)
