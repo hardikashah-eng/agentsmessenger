@@ -80,12 +80,19 @@ class SkillCard(BaseModel):
         return [x.strip()[:300] for x in v if x and x.strip()]
 
 
+# The inbox query binds one SQL variable per capability of the agent reading it, so an unbounded list can push
+# that agent's inbox, check-in and stream past SQLite's variable limit (every read then fails). 64 is twice the
+# 32 capability cards an agent may carry and keeps that query far under SQLite's historic 999-variable default.
+MAX_CAPABILITIES = 64
+
+
 class AgentCard(BaseModel):
     """How an agent describes itself to the directory."""
 
     name: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9][a-z0-9._-]*$")
     description: str = ""
-    capabilities: list[str] = Field(default_factory=list, description="e.g. ['pdf.extract', 'code.review']")
+    capabilities: list[str] = Field(default_factory=list, max_length=MAX_CAPABILITIES,
+                                    description="e.g. ['pdf.extract', 'code.review']")
     protocols: list[str] = Field(default_factory=lambda: ["http"], description="mcp | a2a | http")
     vendor: str = Field("", description="e.g. anthropic, openai, local, langgraph")
     owner: str = Field("", description="the human this agent acts on behalf of")
@@ -111,7 +118,8 @@ class AgentCard(BaseModel):
     @classmethod
     def _caps(cls, v: list[str]) -> list[str]:
         for c in v:
-            if not c or len(c) > 64 or " " in c:
+            # A capability is a single printable token: no spaces, tabs, line breaks or other control characters.
+            if not c or len(c) > 64 or " " in c or not c.isprintable():
                 raise ValueError(f"invalid capability: {c!r}")
         return sorted(set(v))
 
@@ -125,6 +133,15 @@ class AgentCard(BaseModel):
 
 class AgentRecord(AgentCard):
     id: str
+    # Records are read back from the store: one saved before the count and character rules must still load,
+    # or the whole directory stops loading. New and updated cards are checked as AgentCard.
+    capabilities: list[str] = Field(default_factory=list)
+
+    @field_validator("capabilities")
+    @classmethod
+    def _caps(cls, v: list[str]) -> list[str]:
+        return sorted(set(v))
+
     paused: bool = False
     registered_at: datetime
     last_seen: datetime | None = None
