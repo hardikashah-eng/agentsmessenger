@@ -278,7 +278,7 @@ def test_framework_agents_bid_work_and_get_paid(env, tmp_path, monkeypatch):
     assert t.state.value == "done", user.context(tid)["summary"]
     assert len(t.market["bids"]) == 2 and t.market["award"]["agent"] == fast.client.me()["id"]
     assert fast.client.ledger()["balance_usd"] == 0.02 and slow.client.ledger()["balance_usd"] == 0
-    assert "Paid $0.020 on approval" in user.context(tid)["summary"]
+    assert "Paid $0.02 on approval" in user.context(tid)["summary"]
 
 
 def test_concurrent_bids_are_not_lost(env):

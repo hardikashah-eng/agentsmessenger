@@ -404,7 +404,8 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
         results = work[-3:]
         names = {a.id: a.name for a in self.store.list_agents()}
         names.update({HUMAN: HUMAN, SYSTEM: SYSTEM})
-        budget = f"${t.spent_usd:.3f} of ${t.budget_usd:.2f}" if t.budget_usd is not None else f"${t.spent_usd:.2f} (no budget)"
+        from .costs import money  # pylint: disable=import-outside-toplevel,cyclic-import  # costs imports bus at load time
+        budget = f"{money(t.spent_usd)} of {money(t.budget_usd)}" if t.budget_usd is not None else f"{money(t.spent_usd)} (no budget)"
         lines = [
             f"Thread '{t.subject}' is {t.state.value}"
             + (f", owned by {names.get(t.owner, t.owner)}" if t.owner else ", unclaimed")
@@ -420,11 +421,11 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
         elif m.get("award"):
             price = m["award"].get("price_usd")
             lines.append(f"Awarded to {names.get(m['award']['agent'], m['award']['agent'])}"
-                         + (f" at ${price:.3f}" if price is not None else "") + ".")
+                         + (f" at {money(price)}" if price is not None else "") + ".")
         if t.assigned_to and not t.owner:
             lines.append(f"Router assigned it to {names.get(t.assigned_to, t.assigned_to)} (#{label(t.kind)}).")
         if t.routing.get("paid"):
-            lines.append(f"Paid ${t.routing['paid']:.3f} on approval.")
+            lines.append(f"Paid {money(t.routing['paid'])} on approval.")
         v = t.verification
         if v.get("status") == "pending":
             lines.append(f"Waiting for verification by {names.get(v.get('verifier'), v.get('verifier'))}.")

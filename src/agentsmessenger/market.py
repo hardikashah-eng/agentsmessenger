@@ -399,7 +399,8 @@ class MarketMixin:  # pylint: disable=too-few-public-methods
         elif est:
             parts.append(f"tokens not reported (estimated {est:,})")
         if price is not None:
-            parts.append(f"cost ${spent:.3f} vs price ${price:.3f}")
+            from .costs import money  # pylint: disable=import-outside-toplevel,cyclic-import  # costs imports bus, bus imports market
+            parts.append(f"cost {money(spent)} vs price {money(price)}")
             if spent > 1.2 * price + 1e-9:
                 misses += 0.5
         if misses:
