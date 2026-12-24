@@ -127,13 +127,19 @@ class Client:
 
     def events(self, after: int = 0, timeout: float = 0, max_events: int = 0) -> Iterator[dict[str, Any]]:
         """Server-Sent Events: yields deliveries as they arrive (no polling)."""
-        headers = {"Authorization": f"Bearer {self.token}", "Accept": "text/event-stream"}
+        # The same rules as _req: no Authorization header without a token (one set on the http client then
+        # applies, as it does for every other call), and an error carries the server's detail, not its raw JSON.
+        headers = {"Accept": "text/event-stream", **({"Authorization": f"Bearer {self.token}"} if self.token else {})}
         params = {"after": after, "timeout": timeout, "max_events": max_events}
         with self._http.stream("GET", "/v1/stream", headers=headers, params=params,
                                timeout=(10, None, 10, 10)) as r:  # (connect, read, write, pool); works with httpx and httpx2
             if r.status_code >= 400:
                 r.read()
-                raise MessengerError(r.status_code, r.text)
+                try:
+                    body = r.json()
+                except ValueError:
+                    body = r.text
+                raise MessengerError(r.status_code, body.get("detail", body) if isinstance(body, dict) else body)
             event, data = None, []
             for line in r.iter_lines():
                 if line == "":
