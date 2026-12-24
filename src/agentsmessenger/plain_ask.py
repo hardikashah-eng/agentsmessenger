@@ -38,7 +38,11 @@ PREFER = [
     ("fastest", r"\b(asap|as soon as possible|urgent(?:ly)?|quickly|right away|fastest)\b"),
 ]
 BUDGET = re.compile(r"\b(?:under|below|budget(?: of)?|max(?:imum)?|at most|up to|no more than|less than)\s*"
-                    r"(?:\$\s*(\d+(?:\.\d{1,2})?)|(\d+(?:\.\d{1,2})?)\s*(?:usd|dollars?)\b)", re.I)  # "$2" or "2 dollars"
+                    r"(?:\$\s*(\d+(?:\.\d{1,2})?)|(\d+(?:\.\d{1,2})?)\s*(?:usd|dollars?)\b)"  # "$2" or "2 dollars"
+                    # not the start of a longer amount: "$1.500", "$2k" or "$5 million" is no "$1", "$2" or "$5" budget
+                    r"(?![.,]?\d|\s*(?:k|m|bn|thousand|million|billion)\b)", re.I)
+# Thousands separators in an amount ("$1,500", "1,500 dollars"), dropped before BUDGET reads it.
+THOUSANDS = re.compile(r"(?<=\$)\s*\d{1,3}(?:,\d{3})+(?!\d|,\d)|\b\d{1,3}(?:,\d{3})+(?=\s*(?:usd|dollars?)\b)", re.I)
 WITHIN = re.compile(r"\b(?:within|in)\s+(\d{1,3})\s*(minutes?|mins?|hours?|hrs?|h|days?)\b", re.I)
 BY = re.compile(r"\bby\s+(today|tonight|tomorrow|end of (?:the )?day|eod|" + "|".join(WEEKDAYS) + r")?"
                 r"(?:\s*(?:at\s*)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?)?\b", re.I)
@@ -148,6 +152,7 @@ def understand(text: str, agents: list[AgentRecord], now: datetime | None = None
     """What the owner asked for, beyond the task itself. Each item says which words it came from."""
     now = now or utcnow()
     zone = _zone(tz)
+    text = THOUSANDS.sub(lambda m: m.group(0).replace(",", ""), text)  # "$1,500" is 1500 dollars, not 1
     out: dict[str, Any] = {"agent": None, "prefer": None, "budget_usd": None, "deadline": None, "understood": []}
     agent, words = _agent(text, [a for a in agents if not a.paused])
     if agent:
