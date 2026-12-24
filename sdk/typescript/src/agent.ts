@@ -59,6 +59,31 @@ export class HumanDeclined extends Error {
   }
 }
 
+const YES_WORDS: ReadonlySet<string> = new Set(["y", "ya", "yea", "yeah", "yep", "yup", "yes", "ok", "okay", "go", "approve", "approved"]);
+const NO_WORDS: ReadonlySet<string> = new Set(["n", "no", "nope", "nah", "not", "never", "dont", "stop", "cancel", "wait", "hold",
+  "decline", "declined", "deny", "denied", "reject", "rejected"]);
+const GO_YES: ReadonlySet<string> = new Set(["", "ahead", "for", "on"]);
+
+/**
+ * Whether a person's free-text answer to a yes/no question is a yes. Reads words,
+ * not prefixes: the first word must be a yes word ("yes", "ok", "go ahead",
+ * "approve") and no word may negate it ("ok, but don't", "yes, wait"). So
+ * "you'd better not", "good grief, no" and "okay no" are not a yes. When in
+ * doubt it says no, because `confirm` guards steps such as payments.
+ * The same rule as `is_yes` in the Python SDK (src/agentsmessenger/agent.py).
+ */
+export function isYes(answer: string): boolean {
+  const words: string[] = answer.toLowerCase().replaceAll("\u2019", "'").match(/[a-z]+(?:'[a-z]+)*/g) ?? [];
+  const first = words[0];
+  if (first === undefined || !YES_WORDS.has(first)) {
+    return false;
+  }
+  if (first === "go" && !GO_YES.has(words[1] ?? "")) {
+    return false; // "go ahead" is a yes; "go away" is not
+  }
+  return !words.some((w) => NO_WORDS.has(w) || w.endsWith("n't"));
+}
+
 export type HandlerOutput = Result | Verdict | JsonObject | string | boolean | null | undefined | void;
 export type Handler = (payload: JsonObject, task: Task) => HandlerOutput | Promise<HandlerOutput>;
 
@@ -150,8 +175,7 @@ export class Task {
   }
 
   async confirm(question: string, o: { timeoutMs?: number; payload?: JsonObject } = {}): Promise<boolean> {
-    const answer = (await this.askHuman(`${question} (yes/no)`, o)).trim().toLowerCase();
-    return ["y", "approve", "ok", "go"].some((w) => answer.startsWith(w));
+    return isYes(await this.askHuman(`${question} (yes/no)`, o));
   }
 }
 
