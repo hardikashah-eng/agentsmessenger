@@ -62,6 +62,11 @@ def _zone(tz: str | None) -> timezone | ZoneInfo:
         return timezone.utc
 
 
+# The day said after the time: "by 9am friday", "by 5pm on Thursday", "by 8 tonight", "by 3pm, tomorrow".
+# BY reads the day only before the time ("by friday 9am"), so without this "by 9am friday" was today at 9.
+DAY_AFTER = re.compile(r"\s*,?\s*(?:on\s+)?(today|tonight|tomorrow|" + "|".join(WEEKDAYS) + r")\b", re.I)
+
+
 def _tonight_hour(h: int) -> tuple[int, int]:
     """An hour said with "tonight" and no am/pm, as (hour, days ahead): "tonight at 9" is 9 PM, and
     "tonight at 12" is the midnight that ends today. Hours already past noon (21:00) stay as they are."""
@@ -86,6 +91,10 @@ def _deadline(text: str, now: datetime, tz: timezone | ZoneInfo) -> tuple[dateti
         day, hour, minute, ampm = m.group(1), m.group(2), m.group(3), m.group(4)
         if not day and not hour:
             continue
+        end = m.end()
+        after = DAY_AFTER.match(text, end) if not day else None
+        if after:
+            day, end = after.group(1), after.end()
         if hour is not None:
             h, mi = int(hour), int(minute or 0)
             if ampm:
@@ -116,7 +125,7 @@ def _deadline(text: str, now: datetime, tz: timezone | ZoneInfo) -> tuple[dateti
             target += timedelta(days=1)  # "by 9am" said in the evening means tomorrow morning
         if target <= local:
             continue
-        return target.astimezone(timezone.utc), m.group(0).strip()
+        return target.astimezone(timezone.utc), text[m.start():end].strip()
     return None, None
 
 
