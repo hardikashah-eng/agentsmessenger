@@ -71,6 +71,21 @@ def _parse_headers(raw: str) -> dict[str, str]:
     return out
 
 
+def _endpoint_problem(endpoint: str) -> str | None:
+    """Why an OTLP endpoint can't be used, or None. Never raises: a bad URL turns export off with a reason
+    instead of stopping the server at start-up or breaking the status endpoint later."""
+    try:
+        parts = urllib.parse.urlsplit(endpoint)
+        _ = parts.port  # an out-of-range or non-numeric port raises ValueError here
+    except ValueError:  # the message can quote the netloc, credentials included, so it isn't passed on
+        return "the OTLP endpoint is not a valid URL (check its host and port)"
+    if parts.scheme not in ("http", "https"):
+        return "the OTLP endpoint must be an http or https URL"
+    if not parts.hostname:
+        return "the OTLP endpoint has no host"
+    return None
+
+
 @dataclass(frozen=True)
 class OtelConfig:
     endpoint: str | None = None
@@ -97,8 +112,8 @@ class OtelConfig:
         reason = None
         if env.get("OTEL_SDK_DISABLED", "").strip().lower() == "true":
             reason = "OTEL_SDK_DISABLED is true"
-        elif endpoint and urllib.parse.urlsplit(endpoint).scheme not in ("http", "https"):
-            reason = "the OTLP endpoint must be an http or https URL"
+        elif endpoint and (problem := _endpoint_problem(endpoint)):
+            reason = problem
         elif protocol != "http/json":
             reason = f"only the http/json OTLP protocol is supported (got {protocol})"
         capture = env.get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", "").strip().lower() in _TRUE
@@ -106,11 +121,16 @@ class OtelConfig:
                    service_name=env.get("OTEL_SERVICE_NAME", "").strip() or "agentsmessenger")
 
     def public_endpoint(self) -> str | None:
-        """The endpoint without credentials or query, safe to show."""
+        """The endpoint without credentials, query or fragment, safe to show. Host and port are kept as
+        written, so an IPv6 host keeps its brackets; None when the endpoint can't be parsed at all."""
         if not self.endpoint:
             return None
-        parts = urllib.parse.urlsplit(self.endpoint)
-        return f"{parts.scheme}://{parts.hostname or ''}{f':{parts.port}' if parts.port else ''}{parts.path}"
+        try:
+            parts = urllib.parse.urlsplit(self.endpoint)
+        except ValueError:
+            return None
+        host_port = parts.netloc.rpartition("@")[2]  # drop user:password@, as urlsplit's own hostname does
+        return f"{parts.scheme}://{host_port}{parts.path}"
 
 
 def post_json(url: str, body: bytes, headers: Mapping[str, str], timeout: float) -> int:
