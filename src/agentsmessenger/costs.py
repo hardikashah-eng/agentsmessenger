@@ -18,6 +18,7 @@ from .models import Thread, utcnow
 from .store import Store
 
 NEAR_BUDGET = 0.8  # warn at 80% of a task's budget
+BUDGET_SLACK_USD = 1e-9  # the same float slack guards.check_send allows before refusing a message as over budget
 
 
 def money(usd: float | None) -> str:
@@ -55,8 +56,10 @@ def cost_label(t: Thread) -> str:
     share = budget_share(t)
     if share is not None:
         out += f" · {round(share * 100)}% of the {money(t.budget_usd)} budget"
-        if share >= 1:
+        if t.spent_usd > t.budget_usd + BUDGET_SLACK_USD:
             out += " (over)"
+        elif t.spent_usd >= t.budget_usd - BUDGET_SLACK_USD:  # all of it spent; guards refuse more, so not over
+            out += " (budget used up)"
         elif share >= NEAR_BUDGET:
             out += " (near the limit)"
     return out
