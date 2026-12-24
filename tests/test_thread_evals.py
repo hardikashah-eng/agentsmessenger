@@ -166,7 +166,9 @@ def test_snapshots_from_a_store_count_turns_after_the_ask(tmp_path):
 
 def test_database_read_leaves_the_file_untouched(tmp_path):
     path = tmp_path / "live.db"
-    _recorded(path)
+    # Hold the bus like a running server would. Dropped, its connection would close whenever the
+    # garbage collector reached it, and closing checkpoints and deletes live.db-wal mid-test.
+    bus, _ = _recorded(path)
     files = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
     rows = db_snapshots(str(path))
     assert len(rows) == 3
@@ -178,6 +180,7 @@ def test_database_read_leaves_the_file_untouched(tmp_path):
     assert not after.get("live.db-wal", b"") or after.get("live.db-wal") == files.get("live.db-wal")
     with pytest.raises(ValueError, match="no database"):
         db_snapshots(str(tmp_path / "missing.db"))
+    assert bus.store is not None  # still open: the read happened beside a live connection
 
 
 def test_cli_dump_then_compare_and_gate(tmp_path, capsys):
