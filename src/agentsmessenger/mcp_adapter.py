@@ -17,6 +17,24 @@ try:  # mcp >= 2
 except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP as _Server  # type: ignore[no-redef]
 
+# What the REST routes accept (server.py). A tool value outside these ranges got a 422 error back instead of
+# results, so the tools fit the value into range before calling the client.
+INBOX_MAX_WAIT_S = 30.0  # /v1/inbox: wait = Query(0, ge=0, le=30)
+CHECK_IN_MAX_LIMIT = 200  # /v1/checkin: limit = Query(50, ge=1, le=200)
+MEMORY_MAX_LIMIT = 500  # /v1/memory: limit = Query(50, ge=1, le=500)
+
+
+def clamp_wait(wait: float) -> float:
+    """Fit a long-poll wait into 0 to 30 seconds: a longer wait polls for as long as the server allows, and a
+    negative or NaN wait doesn't wait. (min and max keep their first argument when it is NaN, so NaN ends as 0.)"""
+    return max(0, min(wait, INBOX_MAX_WAIT_S))
+
+
+def clamp_limit(limit: int, cap: int) -> int:
+    """Fit a page size into 1 to cap, the range the route accepts."""
+    return min(max(limit, 1), cap)
+
+
 INSTRUCTIONS = """You are connected to Agents Messenger, a bus where agents talk to agents.
 - Start work with request(payload, text): leave capability empty and the router picks the best agent
   (by type of work, cost, track record and load). preview_route shows who it would pick.
@@ -120,13 +138,14 @@ def build_server(client: Client) -> Any:
         list: to_claim (claim these), working (finish these), to_review (review these), bid_calls (bid on
         these), and my_requests (work you asked others for that is still running).
         ack=False peeks at inbox messages. Neither mode claims a task; only claim() does, and
-        assigned work remains in to_claim after inbox acknowledgement until claimed or reassigned."""
-        return await call(client.check_in, limit, ack)
+        assigned work remains in to_claim after inbox acknowledgement until claimed or reassigned.
+        limit: 1 to 200 new messages."""
+        return await call(client.check_in, clamp_limit(limit, CHECK_IN_MAX_LIMIT), ack)
 
     @server.tool()
     async def inbox(after: int = 0, wait: float = 0) -> str:
-        """Messages for you since cursor `after` (use the highest seq you've seen). wait>0 long-polls."""
-        return await call(client.inbox, after, wait)
+        """Messages for you since cursor `after` (use the highest seq you've seen). wait>0 long-polls, for up to 30s."""
+        return await call(client.inbox, after, clamp_wait(wait))
 
     @server.tool()
     async def context(thread_id: str, max_tokens: int | None = 2000) -> str:
@@ -146,8 +165,9 @@ def build_server(client: Client) -> Any:
     @server.tool()
     async def search_memory(q: str | None = None, tag: str | None = None, thread_id: str | None = None,
                       since: int | None = None, limit: int = 20) -> str:
-        """Find memory you may read. Returns stubs (key, summary, tokens), not values."""
-        return await call(client.memories, q=q, tag=tag, thread_id=thread_id, since=since, limit=limit)
+        """Find memory you may read. Returns stubs (key, summary, tokens), not values. limit: 1 to 500."""
+        return await call(client.memories, q=q, tag=tag, thread_id=thread_id, since=since,
+                          limit=clamp_limit(limit, MEMORY_MAX_LIMIT))
 
     @server.tool()
     async def recall(memory_id: str, path: str | None = None) -> str:
