@@ -107,7 +107,7 @@ class MemoryMixin:
 
     # --------------------------------------------------------------- writes
     def remember(self, agent: AgentRecord, w: MemoryWrite) -> MemoryItem:
-        size = len(json.dumps(w.value, default=str).encode())
+        size = value_bytes(w.value)
         if size > MAX_MEMORY_BYTES:
             raise GuardError("memory_too_large", f"value is {size} bytes; the limit is {MAX_MEMORY_BYTES}. "
                              "Store large content as an artifact and remember its URI.", 413)
@@ -218,3 +218,13 @@ class MemoryMixin:
             if item and item.owner == sender_id and item.visibility == Visibility.shared and env.thread_id not in item.threads:
                 item.threads = sorted({*item.threads, env.thread_id})
                 self.store.save_memory(item)
+
+
+def value_bytes(value: Any) -> int:
+    """A value's size as it is stored and served: compact JSON in UTF-8.
+
+    The store keeps values as compact UTF-8 JSON, so that is what the 64 KB limit counts. Escaped ASCII
+    JSON would count "数" as 6 bytes ("\\u6570") instead of 3, and an emoji as 12 instead of 4, and
+    refuse non-English values at a fraction of the limit. Lone surrogates count as 3 bytes, never raise.
+    """
+    return len(json.dumps(value, default=str, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "surrogatepass"))
