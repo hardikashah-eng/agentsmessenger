@@ -107,6 +107,18 @@ class AgentCard(BaseModel):
                                     description="capability cards: a plain-language description, tags and examples per "
                                                 "capability (imported from A2A Agent Cards); the router uses the tags")
 
+    @field_validator("skills")
+    @classmethod
+    def _one_card_per_skill(cls, v: list[SkillCard]) -> list[SkillCard]:
+        # Two cards with one id disagree about the same capability: the router matched either card's tags while the
+        # published A2A card and the home page showed only the last, so work was routed by a description nobody could
+        # see. A2A describes a skill id as unique too. Refuse, and let the author say which card they mean.
+        ids = [s.id for s in v]
+        repeated = sorted({i for i in ids if ids.count(i) > 1})
+        if repeated:
+            raise ValueError(f"each skill id may have only one card; repeated: {repeated}")
+        return v
+
     @field_validator("capabilities")
     @classmethod
     def _caps(cls, v: list[str]) -> list[str]:
