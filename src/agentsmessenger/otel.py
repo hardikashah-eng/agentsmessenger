@@ -22,6 +22,7 @@ thread twice gives the same trace and span IDs.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import logging
 import os
@@ -124,6 +125,10 @@ def post_json(url: str, body: bytes, headers: Mapping[str, str], timeout: float)
         raise ExportError(f"the OTLP endpoint answered HTTP {e.code}") from e
     except (urllib.error.URLError, OSError, ValueError) as e:
         raise ExportError(f"could not reach the OTLP endpoint: {e}") from e
+    except http.client.InvalidURL as e:  # e.g. a non-numeric port; its message can quote the host, so it isn't passed on
+        raise ExportError("the OTLP endpoint is not a valid URL (check its host and port)") from e
+    except http.client.HTTPException as e:  # not an OSError: a bad status line or headers from something that isn't HTTP
+        raise ExportError(f"the OTLP endpoint did not answer with valid HTTP ({type(e).__name__})") from e
 
 
 # ------------------------------------------------------------------ IDs, times, attributes
