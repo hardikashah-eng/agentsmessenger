@@ -6,6 +6,8 @@ working one task. A delegated token (amd_...) is the safe thing to hand over ins
 
 - **Scoped to one thread.** It sends and reads in the thread it was issued for and nowhere else. It is
   not an agent token, so every other endpoint refuses it (401). It can't issue further tokens.
+  An idempotency key the agent already used in another thread is refused (409): a repeated key would
+  otherwise hand back that thread's envelope.
 - **Limited intents.** By default it may send progress (`inform`), a `result` or an `error`. The issuer
   can widen or narrow that list.
 - **Acts on behalf of someone, enforced.** Each token names who the work is for (`on_behalf_of`, e.g.
@@ -244,8 +246,22 @@ class Delegations:
         if out.intent not in grant.intents:
             raise Forbidden(f"this delegated token may send only: {', '.join(i.value for i in grant.intents)}")
         stored = self.bus.send(agent, out)
+        self._check_same_thread(agent, grant, stored)
         self._record_use(key, stored.seq, now)
         return stored
+
+    @staticmethod
+    def _check_same_thread(agent: AgentRecord, grant: Grant, stored: Envelope) -> None:
+        """Refuse an idempotency key the agent already used in another thread.
+
+        Keys belong to the agent, not to a thread: for a repeated key the bus sends nothing and returns the
+        envelope first sent with it, wherever that was. A send into the token's thread can only create an
+        envelope there, so one from elsewhere is such a replay; handing it back would show the helper another
+        thread and silently drop its message."""
+        if stored.thread_id != grant.thread_id:
+            raise GuardError("idempotency_key_in_use",
+                             f"{agent.name} already used this idempotency key for a message outside this token's thread; "
+                             "nothing was sent. Use a new key", 409)
 
     def _record_use(self, key: str, seq: int, now: datetime | None) -> None:
         raw = self.store.get_setting(key)
