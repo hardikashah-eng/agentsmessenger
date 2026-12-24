@@ -17,7 +17,7 @@
  */
 
 import type { Json, JsonObject } from "./canonical.ts";
-import { Client, MessengerError } from "./client.ts";
+import { Client, MessengerError, clipText } from "./client.ts";
 import type { AgentRecord, Delivery, Envelope, Route } from "./client.ts";
 import { generateKeypair } from "./signing.ts";
 
@@ -341,7 +341,7 @@ export class Agent {
   private async fail(e: Envelope, reason: string): Promise<void> {
     try {
       await this.client.reply(e, "error", { error: reason }, { text: reason });
-      await this.client.setState(e.thread_id, "failed", reason.slice(0, 200));
+      await this.client.setState(e.thread_id, "failed", clipText(reason, 200));
     } catch {
       // the thread may already be closed; nothing more to report
     }
