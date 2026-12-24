@@ -28,6 +28,7 @@ AMSG_OIDC_CLIENT_SECRET is optional (a public client with PKCE alone, if the pro
 from __future__ import annotations
 
 import base64
+import binascii
 import hashlib
 import hmac
 import json
@@ -78,7 +79,10 @@ class OIDCError(Exception):
 def _b64url_decode(text: str) -> bytes:
     if not re.fullmatch(r"[A-Za-z0-9_-]*", text):
         raise OIDCError("malformed token")
-    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    try:
+        return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    except binascii.Error as exc:  # e.g. 4n+1 characters; a bare ValueError here would end the callback in a 500
+        raise OIDCError("malformed token") from exc
 
 
 def _b64url(raw: bytes) -> str:
