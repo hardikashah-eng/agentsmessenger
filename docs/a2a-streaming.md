@@ -81,7 +81,8 @@ always refused. Redirects are not followed and the reply body is not read.
 
 **Limits.** 4 open streams per caller and 64 per server (more get HTTP 429
 before anything is sent), one hour per stream, 5 webhooks per task and 2,000
-per server. A slow client holds only its place in the task's shared event log,
+per server (a `message/send` or `message/stream` whose webhook would go over
+is refused before the message is sent). A slow client holds only its place in the task's shared event log,
 not a queue of its own.
 
 Configs, the event log and pending notifications are kept in memory: a server
