@@ -78,11 +78,14 @@ class NotifyPrefs(BaseModel):
     @field_validator("quiet_start", "quiet_end")
     @classmethod
     def _clock(cls, v: str | None) -> str | None:
-        if v is not None:
-            h, m = map(int, v.split(":"))
-            if h > 23 or m > 59:
-                raise ValueError("use a 24-hour time like 22:00")
-        return v
+        """Keep the time as ASCII HH:MM. The pattern's \\d also matches other scripts' digits (full-width ２２:００,
+        Arabic-Indic ٢٢:٠٠), which int() reads but time.fromisoformat() rejects, so store the ASCII form."""
+        if v is None:
+            return None
+        h, m = map(int, v.split(":"))
+        if h > 23 or m > 59:
+            raise ValueError("use a 24-hour time like 22:00")
+        return f"{h:02d}:{m:02d}"
 
 
 def in_quiet_hours(prefs: NotifyPrefs, now: datetime) -> bool:
