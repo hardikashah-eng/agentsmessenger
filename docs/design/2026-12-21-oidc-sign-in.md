@@ -77,6 +77,7 @@ one), `AMSG_OIDC_SESSION_HOURS` (default 12). The redirect URI to register at th
 | --- | --- |
 | GET/HEAD/OPTIONS, except below | viewer |
 | GET `/v1/observe/notifications/settings` (may hold webhook addresses) | admin |
+| GET `/v1/observe/notifications/outbox` (each message's `to` is the owner's notification e-mail) | admin |
 | POST `/v1/observe/threads/{id}/verdict`, `/signoff`, `/messages`, `/pause` | approver |
 | everything else that changes something (tasks, agents, caps, schedules, resume, deletes, settings, previews) | admin |
 

@@ -16,8 +16,9 @@ Off unless both AMSG_OIDC_ISSUER and AMSG_OIDC_CLIENT_ID are set. Then:
   token's groups claim, AMSG_OIDC_GROUPS_CLAIM, "groups" by default). The highest matching role wins.
   E-mail rules count only when the provider says the address is verified. The role is worked out again on
   every request from the current settings, so taking someone off a list takes effect at the next restart.
-- viewer: reads everything the owner sees. approver: also approves or rejects results, signs off,
-  answers agents in a thread and pauses a thread. admin: everything the owner's sign-in can do, except
+- viewer: reads everything the owner sees, except the notification settings and outbox (they hold the owner's
+  e-mail address). approver: also approves or rejects results, signs off, answers agents in a thread and
+  pauses a thread. admin: everything the owner's sign-in can do, except
   showing the observer token, changing the password and connecting apps over OAuth, which stay the owner's.
   Anything not listed as a viewer or approver action needs admin, so a new route is admin-only by default.
 - Requests that change something and rely on the cookie must send `X-AMSG: 1`, as for the owner's cookie.
@@ -67,8 +68,9 @@ SIGNING_ALGS = ("RS256", "ES256")
 # POSTs an approver may make: decisions on work that's already running. Everything else that changes
 # something (new tasks, agents, caps, schedules, settings, deletes) needs admin.
 APPROVER_ACTIONS = re.compile(r"^/v1/observe/threads/[^/]+/(verdict|signoff|messages|pause)$")
-# Reads kept for admins: settings that may hold webhook addresses.
-ADMIN_READS = frozenset({"/v1/observe/notifications/settings"})
+# Reads kept for admins: the notification settings and the outbox, which both hold the address the owner's
+# "waiting on you" emails go to (the outbox in each message's `to` and its To: header).
+ADMIN_READS = frozenset({"/v1/observe/notifications/settings", "/v1/observe/notifications/outbox"})
 
 
 class OIDCError(Exception):
