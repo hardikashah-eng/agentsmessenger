@@ -4,6 +4,8 @@ import { test } from "node:test";
 import { Client, MessengerError } from "../src/client.ts";
 import { generateKeypair, verifyEnvelope } from "../src/signing.ts";
 import { FakeServer, HttpError } from "./fake-fetch.ts";
+// Runs with `npm test` without adding to its file list, which an open PR also edits.
+import "./events-close.test.ts";
 
 test("register switches to the agent's token and sends the card", async () => {
   const server = new FakeServer().on("POST /v1/agents", () => ({ token: "tok_agent", agent: { id: "a1", name: "coder", capabilities: [] } }));
