@@ -87,6 +87,8 @@ class Home:
             return "Waiting for you to check the result" if v in (None, HUMAN) else \
                 f"{self._name(t.owner)} finished; {self._name(v)} is checking it"
         if st == ThreadState.waiting_human:
+            if t.blackboard.get("cap_warning"):
+                return "Near a daily cost cap: raise it, hold new work, or stop for today"
             return f"{self._name(t.owner or t.assigned_to)} has a question for you"
         if st == ThreadState.paused:
             return "Paused"
@@ -165,6 +167,9 @@ class Home:
             items.append({"level": "warn", "text": f"{cap['reason']}.",
                           "fix": "Raise the cap under Settings, or wait for it to reset." if cap["limited_by"] != "total"
                           else "Raise its overall cap under Settings to use it again."})
+        elif cap["held"]:
+            items.append({"level": "warn", "text": f"{cap['reason']}.",
+                          "fix": "Save its caps under Settings to let it take work again; the hold ends at midnight either way."})
         st = self.store.stats(a.id)
         if st.get("timeouts", 0) >= 2:
             items.append({"level": "warn", "text": f"Missed {int(st['timeouts'])} tasks by not picking them up in time.",
