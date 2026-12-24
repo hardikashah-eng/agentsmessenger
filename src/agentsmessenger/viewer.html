@@ -300,6 +300,8 @@ function renderMarket(t, box) {
   if (t.routing && t.routing.paid) b.append(el("div", { class: "muted" }, `Paid $${t.routing.paid.toFixed(3)} on approval (simulated credits).`));
   box.append(b);
 }
+// Review notes the owner is typing, by thread and result. Every refresh rebuilds the open thread, so the box reads its text from here.
+const reviewNotes = {};
 function renderCoordination(t, id, box) {
   const done = t.state === "done" || t.state === "failed";
   renderMarket(t, box);
@@ -332,7 +334,10 @@ function renderCoordination(t, id, box) {
       el("pre", {}, JSON.stringify(packet, null, 2))));
     for (const h of v.history || []) b.append(el("div", { class: "muted", style: "font-size:12px" }, `Round ${h.round}: ${names[h.verifier] || h.verifier} ${h.verdict || "no verdict"}${h.notes ? " — " + h.notes : ""}`));
     if (!done && v.worker && (packetSeq === null || v.result_seq > packetSeq)) {
-      const notes = el("input", { placeholder: "Notes for the worker (optional)", "aria-label": "Review notes", style: "flex:1 1 200px" });
+      const noteKey = `${id}:${v.result_seq}`;  // a new result gets an empty box
+      const notes = el("input", { id: "review-notes", value: reviewNotes[noteKey] || "", placeholder: "Notes for the worker (optional)",
+        "aria-label": "Review notes", style: "flex:1 1 200px" });
+      notes.addEventListener("input", () => { reviewNotes[noteKey] = notes.value; });
       b.append(el("div", { class: "row", style: "margin-top:6px" }, notes,
         el("button", { class: "primary", onclick: () => act(`/v1/observe/threads/${id}/verdict`, { verdict: "approve", notes: notes.value, packet_seq: packetSeq, result_seq: v.result_seq ?? null }) }, "Approve"),
         el("button", { class: "warn", onclick: () => act(`/v1/observe/threads/${id}/verdict`, { verdict: "reject", notes: notes.value, packet_seq: packetSeq, result_seq: v.result_seq ?? null }) }, "Reject")));
@@ -398,7 +403,7 @@ $("auth").addEventListener("submit", (ev) => {
   // Live updates over Server-Sent Events; a slow poll stays on as a safety net.
   if (window._es) window._es.close();
   let pending = null;
-  const kick = () => { if (pending) return; pending = setTimeout(() => { pending = null; if (!document.activeElement || document.activeElement.id !== "say") refresh(); }, 150); };
+  const kick = () => { if (pending) return; pending = setTimeout(() => { pending = null; if (!document.activeElement || !["say", "review-notes"].includes(document.activeElement.id)) refresh(); }, 150); };
   try {
     window._es = new EventSource("/v1/observe/stream?token=" + encodeURIComponent(token) + "&after=-1");
     window._es.addEventListener("envelope", kick);
