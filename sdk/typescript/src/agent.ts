@@ -155,15 +155,36 @@ export class Task {
   }
 }
 
-function toResult(out: HandlerOutput): Result {
-  if (out instanceof Result) {
-    return out;
+/** What a value is, for an error message: "array", "Verdict", "number", ... */
+function kindOf(value: unknown): string {
+  if (Array.isArray(value)) {
+    return "array";
   }
+  if (value instanceof Verdict || value instanceof Result) {
+    return value instanceof Verdict ? "Verdict" : "Result";
+  }
+  return typeof value;
+}
+
+/**
+ * Turn a worker handler's return value into the Result to post. The server takes
+ * a result's payload only as a JSON object, so a handler returns a plain object,
+ * a string (the text), a Result or nothing. Anything else used to be posted and
+ * refused (422) after the work was done (an array), or dropped for an empty
+ * result (a number, a boolean, a Verdict); name the mistake instead.
+ */
+function toResult(out: HandlerOutput): Result {
   if (typeof out === "string") {
     return new Result({}, { text: out });
   }
-  if (out !== null && typeof out === "object" && !(out instanceof Verdict)) {
-    return new Result(out);
+  if (out !== null && out !== undefined) {
+    const payload: unknown = out instanceof Result ? out.payload : out;
+    const empty = out instanceof Result && (payload === null || payload === undefined); // the client sends {}
+    if (!empty && (typeof payload !== "object" || payload === null || Array.isArray(payload) || payload instanceof Verdict || payload instanceof Result)) {
+      const what = out instanceof Result ? `a Result whose payload is ${kindOf(payload)}` : kindOf(payload);
+      throw new TypeError(`handler returned ${what}; a result is an object, a string, a Result or nothing, so wrap it, e.g. { items: [...] }`);
+    }
+    return out instanceof Result ? out : new Result(payload as JsonObject);
   }
   return new Result();
 }
