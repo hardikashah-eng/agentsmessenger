@@ -269,6 +269,11 @@ def _with_deadline(fn: Callable[[], bytes], timeout: float) -> bytes:
     return box["value"]
 
 
+def _token_count(value: Any) -> bool:
+    """A token count a provider reported: a whole number of 0 or more, not a bool."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
 # ---------------------------------------------------------------- HTTP
 
 class HttpClassifier:
@@ -306,25 +311,36 @@ class HttpClassifier:
                     "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
         return headers, body
 
-    def _read(self, raw: bytes) -> tuple[str, int | None, int | None]:
-        """(reply text, input tokens, output tokens) from the provider's response."""
+    def _unusable_cost(self, data: Any, sent_in: int) -> float:
+        """What a reply the classifier can't use still cost: the provider's reported usage when the reply carries it,
+        else the input estimate (like a timeout, it may still be billed)."""
+        usage = data.get("usage") if isinstance(data, dict) else None
+        usage = usage if isinstance(usage, dict) else {}
+        key_in, key_out = ("input_tokens", "output_tokens") if self.config.provider == "anthropic" else ("prompt_tokens", "completion_tokens")
+        tokens_in, tokens_out = usage.get(key_in), usage.get(key_out)
+        return self._cost(tokens_in if _token_count(tokens_in) else sent_in, tokens_out if _token_count(tokens_out) else 0)
+
+    def _read(self, raw: bytes, sent_in: int) -> tuple[str, int | None, int | None]:
+        """(reply text, input tokens, output tokens) from the provider's response. A reply it can't use raises
+        ClassifierError with what the call still cost, so the planner counts it toward the spending cap."""
         if len(raw) > MAX_RESPONSE_BYTES:
-            raise ClassifierError("response_too_large")
+            raise ClassifierError("response_too_large", self._cost(sent_in, 0))
+        data: Any = None
         try:
             data = json.loads(raw)
             if self.config.provider == "anthropic":
                 if data.get("stop_reason") == "refusal":
-                    raise ClassifierError("refused")
+                    raise ClassifierError("refused", self._unusable_cost(data, sent_in))
                 text = "".join(b.get("text", "") for b in data["content"] if b.get("type") == "text")
                 usage = data.get("usage") or {}
                 return text, usage.get("input_tokens"), usage.get("output_tokens")
             text = data["choices"][0]["message"]["content"]
             if not isinstance(text, str):  # null content: a refusal or a tool call
-                raise ClassifierError("bad_response")
+                raise ClassifierError("bad_response", self._unusable_cost(data, sent_in))
             usage = data.get("usage") or {}
             return text, usage.get("prompt_tokens"), usage.get("completion_tokens")
         except (ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
-            raise ClassifierError("bad_response") from e
+            raise ClassifierError("bad_response", self._unusable_cost(data, sent_in)) from e
 
     def classify(self, text: str, kinds: Sequence[str]) -> Classification:
         c = self.config
@@ -342,7 +358,7 @@ class HttpClassifier:
             raise ClassifierError("timeout" if timed_out else "unreachable", self._cost(sent_in, 0) if timed_out else 0.0) from None
         except (OSError, ValueError):
             raise ClassifierError("unreachable") from None
-        reply, tokens_in, tokens_out = self._read(raw)
+        reply, tokens_in, tokens_out = self._read(raw, sent_in)
         cost = self._cost(tokens_in if isinstance(tokens_in, int) else sent_in,
                           tokens_out if isinstance(tokens_out, int) else estimate_tokens(reply))
         try:
