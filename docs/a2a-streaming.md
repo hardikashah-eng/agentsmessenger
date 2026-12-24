@@ -54,7 +54,8 @@ resubscribed and continues when the owner answers.
 registers a webhook. On each status change the messenger POSTs the Task as
 JSON with:
 
-- `X-A2A-Notification-Token`: the config's `token`, if given.
+- `X-A2A-Notification-Token`: the config's `token`, if given (printable ASCII,
+  as a header value must be; anything else is refused when the config is set).
 - `X-AMSG-Push-JWT`: an EdDSA JWT signed with the server key, with `iss` (the
   agent's A2A URL), `aud` (the webhook URL), `iat`, `exp` (5 minutes), `jti`,
   `taskId`, `configId` and `body_sha256`. Verify it against
@@ -63,16 +64,19 @@ JSON with:
   `agentsmessenger.a2a_inbound.verify_push_jwt` does this in Python.
 - `Authorization`: with `authentication.schemes: ["Bearer"]`, your
   `credentials` or, without them, the same JWT; with `["Basic"]`, your
-  `credentials`. Other schemes are refused.
+  `credentials`. Other schemes are refused. `credentials` must be printable
+  ASCII too.
 
 5xx, 408, 425, 429 and connection errors are retried with exponential backoff
-(1 s doubling to 60 s, 6 tries); other 4xx are not. Notifications for one
+(1 s doubling to 60 s, 6 tries); other 4xx are not, nor is a request that
+can't be built at all (it is dropped, and the other webhooks still get theirs). Notifications for one
 webhook go out in order, and at most 32 wait per webhook (the oldest is
 dropped). Bodies over 256 KB send only the task id and status; fetch the rest
 with `tasks/get`. Configs belong to the caller that set them: `get`, `list` and
 `delete` show only yours, and `credentials` are never read back.
 
-**Webhook URLs.** Only `https`, without a user name or password in it. The
+**Webhook URLs.** Only `https`, without a user name or password or control
+characters in it. The
 host is resolved when the config is set and again before every POST; private,
 loopback, carrier-grade NAT and reserved addresses are refused unless the
 server runs with `AMSG_A2A_ALLOW_PRIVATE_WEBHOOKS=1` (which also allows plain
