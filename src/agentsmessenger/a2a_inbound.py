@@ -431,7 +431,8 @@ class InboundA2A:
 
     def _parse_event_id(self, value: str | None) -> int | None:
         epoch, _, n = (value or "").strip().partition(".")
-        return int(n) if epoch == self.epoch and n.isdigit() else None
+        # ASCII digits, bounded: isdigit() alone passes '²' (int() raises, so a resume became a 500) and '١' (read as 1)
+        return int(n) if epoch == self.epoch and n.isascii() and n.isdigit() and len(n) <= 18 else None
 
     def _event_id(self, n: int) -> str:
         return f"{self.epoch}.{n}"
