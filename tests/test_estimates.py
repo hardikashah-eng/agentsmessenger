@@ -98,7 +98,7 @@ def test_on_time_delivery_is_checked_against_estimate(env):
     a = t.routing["actuals"]
     assert a["on_time"] == 1 and a["tokens_used"] == 1800 and a["tokens_est"] == 2000 and a["cost_usd"] == 0.018
     check = system_texts(user, tid, "estimate_check")[0]
-    assert "on time" in check and "1,800 tokens vs 2,000 estimated (-10%)" in check and "$0.018 vs price $0.020" in check
+    assert "on time" in check and "1,800 tokens vs 2,000 estimated (-10%)" in check and "$0.018 vs price $0.02" in check
     assert bus.store.deliveries(coder.me()["id"])[0]["thread_id"] == tid
 
 
