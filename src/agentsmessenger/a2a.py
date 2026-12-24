@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
+import logging
 from collections.abc import Iterator
 from typing import Any
 from urllib.parse import urlsplit
@@ -39,6 +40,7 @@ from .guards import GuardError
 from .models import Address, AgentRecord, Envelope, EnvelopeIn, Intent, Thread, ThreadState, TERMINAL
 
 A2A_PROTOCOL_VERSION = "0.3.0"
+log = logging.getLogger("agentsmessenger.a2a")
 
 STATE_MAP = {
     ThreadState.open: "submitted",
@@ -563,4 +565,16 @@ class A2AProxy:
         raise RuntimeError("A2A task did not finish within the reconciliation window")
 
     def run(self, stop: Any = None) -> None:
-        self.messenger.listen(self.handle, stop=stop or (lambda: False))
+        self.messenger.listen(self._serve, stop=stop or (lambda: False))
+
+    def _serve(self, delivery: dict[str, Any]) -> None:
+        """handle() for the listen loop: a messenger error on one delivery is logged, not raised.
+
+        listen() stops at the first exception a handler raises, so one failed thread read or a
+        server restart mid-request would end the proxy for every thread. Other errors still raise."""
+        try:
+            self.handle(delivery)
+        except (MessengerError, httpx.HTTPError) as ex:
+            e = delivery.get("envelope") or {}
+            log.warning("A2A proxy skipped message %s on thread %s: %s: %s", e.get("seq"), e.get("thread_id"),
+                        type(ex).__name__, ex)
