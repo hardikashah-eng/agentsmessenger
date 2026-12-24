@@ -386,7 +386,8 @@ class A2AProxy:
             task = self.remote.send(e.get("payload") or {}, e.get("text"), blocking=True,
                                     skill=(e.get("to") or {}).get("capability"))
             deadline = time.monotonic() + self.max_wait
-            while task["status"]["state"] not in FINAL_A2A | {"input-required"} and time.monotonic() < deadline:
+            # Read the state as status_name does: an A2A 1.0 peer says TASK_STATE_COMPLETED, a 0.3 peer completed.
+            while status_name(task["status"]) not in STOP_STATES and time.monotonic() < deadline:
                 time.sleep(self.poll_seconds)
                 task = self.remote.get(task["id"])
             state, payload, text = task_outcome(task)
@@ -394,9 +395,10 @@ class A2AProxy:
             if state == "completed":
                 self.messenger.reply(e, "result", {**payload, "_a2a": meta}, text=text)
                 self.messenger.set_state(tid, "done")
-            elif state == "input-required":
+            elif state in ("input-required", "auth-required"):  # the remote waits for someone; the streaming path asks too
                 self.messenger.reply(e, "ask_human", {**payload, "_a2a": meta},
-                                     text=text or "The remote agent needs more input.")
+                                     text=text or ("The remote agent needs more input." if state == "input-required"
+                                                   else "The remote agent needs you to sign in or grant access."))
             else:
                 self.messenger.reply(e, "error", {**payload, "_a2a": meta}, text=text or f"remote task {state}")
                 self.messenger.set_state(tid, "failed", f"remote task {state}")
