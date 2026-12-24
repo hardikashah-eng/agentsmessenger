@@ -183,6 +183,13 @@ def _pair_step(url: str, code: str) -> str:
             "and never show it in chat. The code works once, within 15 minutes.")
 
 
+def a2a_proxy_command(remote_url: str, *, url: str, name: str | None = None) -> str:
+    """The `amsg a2a-proxy` line for a remote A2A agent, quoted so it pastes into a shell as one command.
+    A link's `?`, `&`, `;` or spaces would otherwise cut it short, background it or run something else."""
+    argv = ["amsg", "a2a-proxy", remote_url, *(["--name", name] if name else []), "--url", url]
+    return " ".join(shlex.quote(x) for x in argv)
+
+
 def cloud_setup(kind: str, *, url: str, name: str, pairing_code: str | None = None) -> dict[str, Any]:
     """Steps for agents that live in someone else's cloud and reach us at <url>/mcp.
     With a pairing code the agent fetches its own token, so nobody copies one around."""

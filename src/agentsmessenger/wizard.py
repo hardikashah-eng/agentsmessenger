@@ -10,7 +10,7 @@ import sys
 from typing import Any, Callable
 
 from .client import Client, MessengerError
-from .onboard import cloud_setup, KINDS, SKILLS, apply, card, setup, slug
+from .onboard import a2a_proxy_command, cloud_setup, KINDS, SKILLS, apply, card, setup, slug
 from .signing import generate_keypair
 
 DEFAULT_SKILLS = {"claude-code": ["coding"], "codex": ["coding"], "claude-desktop": ["writing", "research"],
@@ -58,9 +58,8 @@ def run_add(a: argparse.Namespace, ask: Callable[[str], str] = input) -> int:  #
 
     if kind == "a2a":
         remote = a.remote or ask("The remote agent's URL: ").strip()
-        name = f" --name {slug(a.name)}" if a.name else ""
         print("\nRun this (it reads the remote agent's card, registers it, and forwards work to it):\n")
-        print(f"  amsg a2a-proxy {remote}{name} --url {a.url}\n")
+        print(f"  {a2a_proxy_command(remote, url=a.url, name=slug(a.name) if a.name else None)}\n")
         return 0
 
     name = slug(a.name or (ask(f"Give it a short name [my-{kind}]: ").strip() if interactive else "") or f"my-{kind}")
