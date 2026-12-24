@@ -139,8 +139,17 @@ function renderThreads(threads) {
       el("div", { class: "muted" }, `${t.message_count} msgs · $${t.spent_usd.toFixed(3)}${t.budget_usd != null ? " / $" + t.budget_usd.toFixed(2) : ""} · ${t.owner ? "owner " + (names[t.owner] || t.owner) : "unclaimed"}`)));
   }
 }
+// What the owner has typed in "Message as human", by thread. Every refresh rebuilds the open thread, and one runs
+// whenever that box doesn't have focus (a live update, the 15-second poll, any button), so the box reads its text from here.
+const sayDrafts = {};
+let sayBox = null, sayFor = null;  // the box on screen and the thread it belongs to
+function keepSayDraft() {
+  if (!sayBox) return;
+  if (sayBox.value) sayDrafts[sayFor] = sayBox.value; else delete sayDrafts[sayFor];  // an empty box: sent or cleared
+}
 async function renderThread(id) {
   const [ctx, msgs] = await Promise.all([api(`/v1/threads/${id}/context?recent=0`), api(`/v1/threads/${id}/messages`)]);
+  keepSayDraft();  // before the rebuild below drops the box
   const t = ctx.thread, box = $("thread"); box.replaceChildren();
   const paused = t.state === "paused";
   box.append(
@@ -207,6 +216,7 @@ async function renderThread(id) {
   const ta = el("textarea", { id: "say", placeholder: t.state === "waiting_human" ? "An agent asked for you. Answer here…" : "Inject a message into this thread…" });
   box.append(el("form", { style: "margin-top:12px", onsubmit: async (ev) => { ev.preventDefault(); if (!ta.value.trim()) return; await api(`/v1/observe/threads/${id}/messages`, { method: "POST", body: JSON.stringify({ text: ta.value }) }); ta.value = ""; refresh(); } },
     el("label", { for: "say" }, t.state === "waiting_human" ? "Your answer" : "Message as human"), ta, el("div", { class: "row", style: "margin-top:6px" }, el("button", { class: "primary", type: "submit" }, "Send"))));
+  sayBox = ta; sayFor = id; ta.value = sayDrafts[id] || "";  // a draft survives the rebuild and a switch to another thread
 }
 const KINDS = { code: "coding", summarize: "summarizing", payment: "payments" };
 const GOOD = ["#on-time", "#accurate-estimates", "#budget"], BAD = ["#late", "#token-heavy", "#over-budget", "#pads-estimates"];
