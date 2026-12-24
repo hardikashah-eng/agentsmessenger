@@ -115,6 +115,9 @@ chosen label as its text and `payload.via == "slack"`.
   records nothing more; the person who tapped sees who already decided.
 - **Decided elsewhere?** If you answer on the home page, or the agent's question is replaced by a newer one,
   the card changes to "Closed" and its buttons go away.
+- **Waiting again?** If the same decision comes back to you after its card closed (you answered a question
+  an agent asked while its result waited for your approval, or you resumed a paused task), a new card is
+  posted with its buttons. The old card stays closed.
 - **Bound to what it shows.** An approval card approves the result it shows. If the agent posts a newer
   result first, tapping the old card records nothing; a new card appears for the new result.
 - **Send back** returns the work to the agent with the note "Sent back in Slack by <name>". To say what to
