@@ -249,6 +249,7 @@ function renderBanners() {
 }
 function renderWaiting() {
   const w = data.waiting_on_you;
+  for (const id of Object.keys(NOTES)) if (!w.some(t => t.id === id && t.type === "approve")) delete NOTES[id];  // decided elsewhere
   document.title = (w.length ? `(${w.length}) ` : "") + "Agents Messenger";
   try { if (navigator.setAppBadge) w.length ? navigator.setAppBadge(w.length) : navigator.clearAppBadge(); } catch (e) {}
   const box = el("section", { class: "card" }, el("h2", {}, "Waiting on you", w.length ? el("span", { class: "count" }, w.length) : null));
@@ -256,7 +257,9 @@ function renderWaiting() {
   for (const t of w) {
     const it = el("div", { class: "item" }, el("div", { class: "t" }, t.subject), el("div", { class: "s" }, t.status + " · " + t.updated));
     if (t.type === "approve") {
-      const notes = el("input", { type: "text", placeholder: "Optional note (what to fix, or why it's good)" });
+      const notes = el("input", { type: "text", placeholder: "Optional note (what to fix, or why it's good)", value: NOTES[t.id] || "",
+        "aria-label": "Note for the agent", "data-key": "note:" + t.id });  // data-key: refresh() puts the focus back here
+      notes.addEventListener("input", () => { NOTES[t.id] = notes.value; });
       it.append(el("div", { class: "result" }, t.result || "(no text in the result)"), notes,
         el("div", { class: "row", style: "margin-top:8px" },
           el("button", { class: "primary small", onclick: () => verdict(t.id, "approve", notes.value) }, "Approve"),
@@ -271,7 +274,13 @@ function renderWaiting() {
   }
   document.getElementById("waiting").replaceChildren(box);
 }
-async function verdict(id, v, notes) { try { await api(`/v1/observe/threads/${id}/verdict`, "POST", { verdict: v, notes: notes || "" }); } catch (e) { alert(e.message); } refresh(); }
+// Notes the owner is typing on results that wait for approval, by thread id. The page re-renders "Waiting on you" on
+// every refresh (the 20-second poll, a live update, any other button), so the note box reads its text from here.
+const NOTES = {};
+async function verdict(id, v, notes) {
+  try { await api(`/v1/observe/threads/${id}/verdict`, "POST", { verdict: v, notes: notes || "" }); delete NOTES[id]; } catch (e) { alert(e.message); }
+  refresh();
+}
 function renderProgress() {
   const p = withoutPlanParts(data.in_progress);
   const box = el("section", { class: "card" }, el("h2", {}, "In progress", p.length ? el("span", { class: "count" }, p.length) : null));
