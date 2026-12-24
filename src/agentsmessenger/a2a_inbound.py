@@ -113,6 +113,8 @@ def check_webhook(url: str, *, allow_private: bool, resolve: Resolve = _resolve)
     """Refuse webhook URLs that could reach the server's own network (SSRF) or carry credentials."""
     if not isinstance(url, str) or len(url) > 2048:
         raise WebhookRefused("use an absolute https URL of at most 2048 characters")
+    if any(c < " " or c == "\x7f" for c in url):  # httpx won't send these (urlsplit drops some of them silently)
+        raise WebhookRefused("use a URL without control characters")
     parts = urlsplit(url)
     if parts.scheme not in ("https", "http") or not parts.hostname or parts.username or parts.password:
         raise WebhookRefused("use an absolute https URL without a user name or password")
@@ -138,6 +140,11 @@ def check_webhook(url: str, *, allow_private: bool, resolve: Resolve = _resolve)
             raise WebhookRefused("private, loopback and reserved addresses are not allowed")
 
 
+def _header_safe(value: str) -> bool:
+    """Visible ASCII and spaces only: what can go in an HTTP header value as is."""
+    return value.isascii() and value.isprintable()
+
+
 class HttpxPoster:
     """POST without following redirects and without reading the reply body."""
 
@@ -153,6 +160,8 @@ class HttpxPoster:
                 return r.status_code
         except httpx.HTTPError as e:
             raise ConnectionError(type(e).__name__) from e
+        except httpx.InvalidURL as e:  # not an HTTPError: a URL httpx won't send, now or on a retry
+            raise ValueError(str(e)) from e
 
 
 # ------------------------------------------------------------------ JWT
@@ -496,6 +505,8 @@ class InboundA2A:
             if raw.get(key) is not None:
                 if not isinstance(raw[key], str) or not raw[key] or len(raw[key]) > cap:
                     raise RpcError(INVALID_PARAMS, f"pushNotificationConfig.{key} must be a string of at most {cap} characters")
+                if key == "token" and not _header_safe(raw[key]):  # it is sent as a header
+                    raise RpcError(INVALID_PARAMS, "pushNotificationConfig.token must be printable ASCII")
                 cfg[key] = raw[key]
         auth = raw.get("authentication")
         if auth is not None:
@@ -505,8 +516,8 @@ class InboundA2A:
             if {s.lower() for s in schemes} - AUTH_SCHEMES:
                 raise RpcError(INVALID_PARAMS, "supported push authentication schemes: Bearer, Basic")
             creds = auth.get("credentials")
-            if creds is not None and (not isinstance(creds, str) or len(creds) > 4096):
-                raise RpcError(INVALID_PARAMS, "pushNotificationConfig.authentication.credentials must be a string")
+            if creds is not None and (not isinstance(creds, str) or len(creds) > 4096 or not _header_safe(creds)):
+                raise RpcError(INVALID_PARAMS, "pushNotificationConfig.authentication.credentials must be a printable ASCII string")
             cfg["authentication"] = {"schemes": schemes, **({"credentials": creds} if creds else {})}
         try:
             check_webhook(cfg["url"], allow_private=self.limits.allow_private_webhooks, resolve=self.resolve)
@@ -641,6 +652,8 @@ class InboundA2A:
             status = self.post(pc.config["url"], self._headers(pc, d.body), d.body)
         except OSError:
             return "retry"
+        except ValueError:  # the request can't be built (a header or URL httpx won't send): a retry fails the same way
+            return "gave_up"
         if 200 <= status < 300:
             return "delivered"
         return "retry" if status >= 500 or status in (408, 425, 429) else "gave_up"
