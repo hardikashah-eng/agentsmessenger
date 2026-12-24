@@ -436,10 +436,14 @@ class A2AProxy:
                                                   skill=(request.get("to") or {}).get("capability"),
                                                   message_id=event_key(seq, "pending", "dispatch", ""))
                 try:
-                    self._consume_stream(initial, timeline)
+                    direct = self._consume_stream(initial, timeline)
                 except (httpx.TransportError, ValueError, RuntimeError):
                     if not timeline.task_id:
                         raise
+                    direct = None
+                if direct is not None:
+                    self._post_direct_message(request, direct)
+                    return
             elif not task_id:
                 raise RuntimeError("remote dispatch outcome is unknown; will not repeat it")
             self._reconcile_stream(timeline)
@@ -493,9 +497,14 @@ class A2AProxy:
         return tags
 
     @staticmethod
-    def _consume_stream(updates: Iterator[dict[str, Any]], timeline: Timeline) -> None:
+    def _consume_stream(updates: Iterator[dict[str, Any]], timeline: Timeline) -> dict[str, Any] | None:
+        """Feed stream events into the timeline. Returns a direct Message answer, which ends the stream."""
         try:
             for update in updates:
+                kind, event = kind_value(update)
+                if kind == "message" and not timeline.task_id:
+                    # A peer may answer message/stream with one Message and no task: that is its final reply.
+                    return event
                 timeline.ingest(update)
                 if status_name(timeline.status) in STOP_STATES:
                     break
@@ -503,6 +512,20 @@ class A2AProxy:
             close = getattr(updates, "close", None)
             if close:
                 close()
+        return None
+
+    def _post_direct_message(self, request: dict[str, Any], message: dict[str, Any]) -> None:
+        """Post a streamed direct Message reply as the result and finish the thread; there is no task to reconcile."""
+        parts = message.get("parts")
+        if not isinstance(parts, list):
+            raise ValueError("A2A message has no parts")
+        payload, text, _ = parts_to_content(parts)
+        # bridge_finished lets a redelivery after a crash settle the thread instead of reporting an unknown dispatch.
+        tag = {"kind": "bridge_finished", "a2a_task_id": None, "a2a_message_id": message.get("messageId"),
+               "a2a_state": "completed", "evidence": "direct-message"}
+        self.messenger.reply(request, "result", {**payload, "_a2a": tag}, text=text,
+                             idempotency_key=event_key(request["seq"], "pending", "bridge_finished", "completed"))
+        self.messenger.set_state(request["thread_id"], "done")
 
     def _reconcile_stream(self, timeline: Timeline) -> None:
         # Check a snapshot before resubscribing, including when the remote finished offline.
