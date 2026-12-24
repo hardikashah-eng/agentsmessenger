@@ -17,7 +17,10 @@ def rpc_result(body: dict[str, Any], request_id: str) -> dict[str, Any]:
     if not isinstance(body, dict) or body.get("jsonrpc") != "2.0" or body.get("id") != request_id:
         raise ValueError("unexpected A2A JSON-RPC response")
     if "error" in body:
-        raise RuntimeError(f"A2A RPC error {body['error'].get('code')}")
+        # Peers write their own error member. A non-object one is still an RPC error, and its text is never echoed.
+        error = body["error"]
+        code = error.get("code") if isinstance(error, dict) else "(malformed error member)"
+        raise RuntimeError(f"A2A RPC error {code}")
     result = body.get("result")
     if not isinstance(result, dict):
         raise ValueError("A2A result is not an object")
