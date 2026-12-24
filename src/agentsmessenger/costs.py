@@ -28,7 +28,7 @@ def money(usd: float | None) -> str:
         return "$0"
     if abs(usd) >= 1:
         return f"${usd:,.2f}"
-    if abs(usd) >= 0.01:
+    if abs(float(f"{usd:.4f}")) >= 0.01:  # choose after rounding: 0.00999 is shown as $0.01, never as $0.0100
         s = f"{usd:.3f}"
         return "$" + (s[:-1] if s.endswith("0") else s)
     return f"${usd:.4f}"

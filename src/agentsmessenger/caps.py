@@ -83,7 +83,8 @@ def resets_at(now: datetime | None = None) -> datetime:
 
 def usd(v: float) -> str:
     """$2.00 for caps; enough digits for sub-cent spend."""
-    return f"${v:,.2f}" if v >= 0.01 or v == 0 else f"${v:.4f}"
+    # Choose after rounding to 4 places, so 0.00999 is shown as $0.01 and never as $0.0100.
+    return f"${v:,.2f}" if v == 0 or float(f"{v:.4f}") >= 0.01 else f"${v:.4f}"
 
 
 class CapsMixin:
