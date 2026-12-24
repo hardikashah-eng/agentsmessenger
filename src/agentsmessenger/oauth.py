@@ -169,6 +169,8 @@ def mount_oauth(app: FastAPI, bus: Bus, is_observer: Callable[[str | None], bool
             meta = await request.json()
         except ValueError:
             return _err("invalid_client_metadata", "body must be JSON")
+        if not isinstance(meta, dict):  # RFC 7591 section 3.1: the metadata is a JSON object, not an array or a bare value
+            return _err("invalid_client_metadata", "body must be a JSON object")
         uris = meta.get("redirect_uris")
         if not isinstance(uris, list) or not uris or not all(isinstance(u, str) and _redirect_ok(u) for u in uris):
             return _err("invalid_redirect_uri", "redirect_uris must be https URLs (or http on localhost), no fragments")
