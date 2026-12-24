@@ -97,9 +97,9 @@ class Task:
     def progress(self, text: str, **payload: Any) -> None:
         self.client.reply(self.envelope, "inform", payload, text=text)
 
-    def note(self, **patch: Any) -> None:
-        """Write shared state on the thread's blackboard."""
-        self.client.blackboard(self.thread_id, **patch)
+    def note(self, patch: dict[str, Any] | None = None, /, **fields: Any) -> None:
+        """Write shared state on the thread's blackboard: note(done=True) or note({"thread_id": ...})."""
+        self.client.blackboard(self.thread_id, {**(patch or {}), **fields})
 
     # ------------------------------------------------------------- memory
     def remember(self, key: str, value: Any, visibility: str = "shared", **kw: Any) -> dict[str, Any]:
