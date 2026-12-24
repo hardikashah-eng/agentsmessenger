@@ -449,7 +449,7 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
                 raise HTTPException(422, "remote_url is required for an A2A agent")
             return {"setup": {"title": "Connect the remote A2A agent", "steps": [
                 "Run this on a machine that can reach both the messenger and the remote agent."],
-                "command": f"amsg a2a-proxy {body.remote_url} --name {onboard.slug(body.name)} --url {url}"}}
+                "command": onboard.a2a_proxy_command(body.remote_url, url=url, name=onboard.slug(body.name))}}
         try:
             priv, pub = generate_keypair()
             c = onboard.card(body.name, body.kind, body.skills, can_review=body.can_review,
