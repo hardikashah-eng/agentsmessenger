@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sqlite3
 import statistics
 import sys
@@ -59,6 +60,10 @@ class Rules:
     max_turns_rise: float = 0.20      # relative rise in mean agent turns per finished thread
 
     def __post_init__(self) -> None:
+        # NaN compares false with everything, so `nan < 0` would let it through and quietly switch a check off.
+        for name, value in asdict(self).items():
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                raise ValueError(f"{name} must be a finite number")
         if self.min_finished < 1 or not 0 <= self.min_coverage <= 1:
             raise ValueError("min_finished must be at least 1 and min_coverage between 0 and 1")
         if min(self.max_success_drop, self.max_cost_rise, self.max_turns_rise) < 0:
