@@ -408,9 +408,18 @@ class Store:
             return None
         return {"agent_id": r["agent_id"], "scope": r["scope"]}
 
-    def oauth_revoke(self, token: str) -> None:
+    def oauth_revoke(self, token: str, client_id: str) -> bool:
+        """Revoke a token, but only for the app it was issued to (RFC 7009 section 2.1).
+
+        False, with nothing deleted, when the token belongs to another app. An unknown token is nothing to revoke
+        and counts as done (section 2.2 answers 200 for invalid tokens).
+        """
         with self._lock, self._db:
-            self._db.execute("DELETE FROM oauth_tokens WHERE token_hash=?", (_hash(token),))
+            r = self._db.execute("SELECT client_id FROM oauth_tokens WHERE token_hash=?", (_hash(token),)).fetchone()
+            if r and r["client_id"] != client_id:
+                return False
+            self._db.execute("DELETE FROM oauth_tokens WHERE token_hash=? AND client_id=?", (_hash(token), client_id))
+        return True
 
     def touch(self, agent_id: str) -> None:
         with self._lock, self._db:
