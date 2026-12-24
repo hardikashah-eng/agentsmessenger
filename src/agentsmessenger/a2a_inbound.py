@@ -312,6 +312,7 @@ class InboundA2A:
         self.stats = {"delivered": 0, "retried": 0, "gave_up": 0, "dropped": 0, "refused": 0}
         self._watches: OrderedDict[str, TaskWatch] = OrderedDict()
         self._push: dict[str, OrderedDict[tuple[str, str], PushConfig]] = {}
+        self._held: dict[str, int] = {}  # push slots held for sends in flight, by task id ("": a new task)
         self._streams: dict[str, int] = {}
         self._lock = threading.Lock()
         self._worker: asyncio.Task[None] | None = None
@@ -367,10 +368,7 @@ class InboundA2A:
             return "stream", self._resubscribe(rid, caller, params, last_event_id, is_disconnected)
         if method == "message/send":
             push = self.parse_push((params.get("configuration") or {}).get("pushNotificationConfig"))
-            task = await self.send(self.bus, caller, target, params)
-            if push:
-                self._set_push(caller, task["id"], push, issuer)
-            return "result", task
+            return "result", await self._send_with_push(caller, target, params, push, issuer)
         if method == "tasks/pushNotificationConfig/set":
             return "result", self.push_set(caller, params, issuer)
         if method == "tasks/pushNotificationConfig/get":
@@ -408,10 +406,8 @@ class InboundA2A:
         if msg.get("taskId") and self._participant(caller, msg["taskId"]).state in TERMINAL:
             raise RpcError(UNSUPPORTED_OPERATION, "the task is finished and can't take new messages")
         self._check_capacity(caller)  # before sending, so a refused stream sends nothing
-        task = await self.send(self.bus, caller, target, {**params, "configuration": {**cfg, "blocking": False}})
+        task = await self._send_with_push(caller, target, {**params, "configuration": {**cfg, "blocking": False}}, push, issuer)
         task_id = task["id"]
-        if push:
-            self._set_push(caller, task_id, push, issuer)
         w = self.watch(task_id)
         self.refresh(task_id, force=True)
         snapshot = self.to_task(self.bus, self.bus.get_thread(task_id), int(cfg.get("historyLength", 20)))
@@ -514,16 +510,53 @@ class InboundA2A:
             raise RpcError(INVALID_PARAMS, f"webhook URL refused: {e}") from e
         return cfg
 
-    def _set_push(self, caller: AgentRecord, task_id: str, cfg: dict[str, Any], issuer: str) -> PushConfig:
+    def _check_push_room(self, caller: AgentRecord, task_id: str, config_id: str) -> None:
+        """Refuse a new config that wouldn't fit; slots held for sends in flight count as taken. Call with the lock held."""
+        configs = self._push.get(task_id) or {}
+        if (caller.id, config_id) in configs:
+            return  # replacing one of the caller's configs takes no new slot
+        if len(configs) + (self._held.get(task_id, 0) if task_id else 0) >= self.limits.configs_per_task:
+            raise RpcError(SERVER_ERROR, f"at most {self.limits.configs_per_task} push configs per task")
+        if sum(len(c) for c in self._push.values()) + sum(self._held.values()) >= self.limits.configs_total:
+            raise RpcError(SERVER_ERROR, "too many push configs on this server")
+
+    async def _send_with_push(self, caller: AgentRecord, target: AgentRecord, params: dict[str, Any],
+                              push: dict[str, Any] | None, issuer: str) -> dict[str, Any]:
+        """Send, registering the push config if one was given. Its slot is held before the send, so a config over the
+        limit refuses the whole request before any work exists, and the caller's error never hides a task it started."""
+        if not push:
+            return await self.send(self.bus, caller, target, params)
+        msg = params.get("message")
+        known = msg.get("taskId") if isinstance(msg, dict) else None
+        slot = known if isinstance(known, str) else ""
+        with self._lock:
+            self._check_push_room(caller, slot, push.get("id") or slot)
+            self._held[slot] = self._held.get(slot, 0) + 1
+        try:
+            task = await self.send(self.bus, caller, target, params)
+        except BaseException:
+            with self._lock:
+                self._release_hold(slot)
+            raise
+        self._set_push(caller, task["id"], push, issuer, held=slot)
+        return task
+
+    def _release_hold(self, slot: str) -> None:
+        left = self._held.pop(slot, 0) - 1
+        if left > 0:
+            self._held[slot] = left
+
+    def _set_push(self, caller: AgentRecord, task_id: str, cfg: dict[str, Any], issuer: str, held: str | None = None) -> PushConfig:
+        """Add or replace the caller's config. held: the slot reserved before a send, whose limits were already checked."""
         cfg = {**cfg, "id": cfg.get("id") or task_id}
         with self._lock:
+            if held is not None:
+                self._release_hold(held)  # the hold becomes the config itself, under the same lock
             configs = self._push.setdefault(task_id, OrderedDict())
             key = (caller.id, cfg["id"])
             if key not in configs:
-                if len(configs) >= self.limits.configs_per_task:
-                    raise RpcError(SERVER_ERROR, f"at most {self.limits.configs_per_task} push configs per task")
-                if sum(len(c) for c in self._push.values()) >= self.limits.configs_total:
-                    raise RpcError(SERVER_ERROR, "too many push configs on this server")
+                if held is None:
+                    self._check_push_room(caller, task_id, cfg["id"])
                 configs[key] = PushConfig(task_id, caller.id, cfg, issuer)
             else:
                 configs[key].config, configs[key].issuer = cfg, issuer
