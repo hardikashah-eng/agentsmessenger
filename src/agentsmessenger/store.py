@@ -262,6 +262,12 @@ class Store:
 
     def _agent_from_row(self, r: sqlite3.Row) -> AgentRecord:
         card = json.loads(r["card"])
+        # A card saved before skill ids had to be unique may repeat one. Keep the first card per id (as the A2A import
+        # does) so the agent and the directory still load; the stored card is left as it was.
+        first: dict[str, Any] = {}
+        for skill in card.get("skills") or []:
+            first.setdefault(skill.get("id"), skill)
+        card["skills"] = list(first.values())
         return AgentRecord(
             **card,
             id=r["id"],
