@@ -8,12 +8,13 @@ changed. It never changes a plan, a thread or a message.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import Any
 
 from .bus import HUMAN, Bus, NotFound
 from .costs import money
-from .models import Intent, Thread, ThreadState
+from .models import Envelope, Intent, Thread, ThreadState
 
 # Statuses the page shows, in the order a step moves through them, with the words the owner reads.
 STATUSES = {
@@ -44,6 +45,19 @@ def _iso(when: datetime | None) -> str | None:
     return when.isoformat() if when else None
 
 
+def _review_requests(t: Thread) -> set[int]:
+    """Seqs of the router's review requests in t. A result that answers one is a reviewer's verdict on the work."""
+    return {int(seq) for seq, m in (t.routing.get("messages") or {}).items() if m.get("kind") == "verification"}
+
+
+def _result_text(env: Envelope) -> str:
+    """A result's words, as planner.result_text gives them: its text, else a text field of its payload, else the payload."""
+    if env.text:
+        return env.text
+    named = [env.payload[k] for k in ("result", "answer", "summary", "text") if isinstance(env.payload.get(k), str)]
+    return named[0] if named else json.dumps(env.payload, default=str)
+
+
 class _Reader:
     """Looks up names and threads once per tree."""
 
@@ -59,9 +73,13 @@ class _Reader:
         return self.store.get_thread(thread_id) if thread_id else None
 
     def last_result(self, t: Thread) -> str:
-        for env in reversed(self.store.thread_messages(t.id, 0, 500)):
-            if env.intent == Intent.result and env.text:
-                return env.text
+        """The newest result in the thread, as the planner will record it: the work, never a reviewer's verdict.
+
+        Read newest first over the whole thread, so a long thread still shows its latest result."""
+        reviews = _review_requests(t)
+        for env in self.store.iter_thread_newest_first(t.id):
+            if env.intent == Intent.result and env.in_reply_to not in reviews:
+                return _result_text(env)
         return ""
 
     def live(self, child: Thread) -> tuple[str, str]:
