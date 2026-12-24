@@ -123,6 +123,33 @@ test("reviewers may return a boolean or a verdict object", async () => {
   assert.deepEqual(sent(s2)[0]?.["payload"], { verdict: "approve", notes: "fine", issues: [] });
 });
 
+test("a reviewer's text verdict is read by its first whole word", async () => {
+  const cases: [string, string][] = [
+    ["approve", "approve"],
+    ["Approved: the sum is right", "approve"],
+    ["LGTM!", "approve"],
+    ["Passed all checks", "approve"],
+    ["yes, the code adds a and b", "approve"],
+    ["  Yes \nbut see the notes below", "approve"],
+    ["yesterday's numbers are wrong", "reject"],
+    ["passing on this one, too risky", "reject"],
+    ["password is printed in the log", "reject"],
+    ["pass-through of the error is missing", "reject"],
+    ["approvals are missing from the diff", "reject"],
+    ["yes, but the tests fail", "reject"],
+    ["yes? I could not run it", "reject"],
+    ["Yes \u2014 however the edge case is wrong", "reject"],
+    ["the result is wrong", "reject"],
+    ["", "reject"],
+  ];
+  for (const [text, verdict] of cases) {
+    const s = server();
+    await agentFor(s).reviews(() => text).dispatch(request({ kind: "verification", capability: "verify" }));
+    const [reply] = sent(s);
+    assert.deepEqual(reply?.["payload"], { verdict, notes: text, issues: [] }, text);
+  }
+});
+
 test("deliveries that aren't this agent's work are ignored", async () => {
   const s = server();
   let ran = 0;
