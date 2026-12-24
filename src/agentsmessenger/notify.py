@@ -29,6 +29,7 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field, field_validator
 
 from .bus import HUMAN, Bus
+from .caps import cap_zone
 from .guards import GuardError
 from .home import public_url_guess
 from .models import Envelope, Intent, Thread, ThreadState, utcnow
@@ -113,7 +114,9 @@ class Notifier:
     # ----------------------------------------------------------- settings
     def prefs(self) -> NotifyPrefs:
         raw = self.store.get_setting(PREFS_KEY)
-        return NotifyPrefs.model_validate_json(raw) if raw else NotifyPrefs(tz=os.environ.get("AMSG_TIMEZONE") or "UTC")
+        # Before the owner saves settings, quiet hours follow AMSG_TIMEZONE, or UTC when it names no zone this server
+        # knows (as cost caps do), so a typo there can't break the settings page or every notification run.
+        return NotifyPrefs.model_validate_json(raw) if raw else NotifyPrefs(tz=cap_zone().key)
 
     def save_prefs(self, prefs: NotifyPrefs) -> NotifyPrefs:
         if prefs.enabled and not prefs.email and not prefs.push:
