@@ -308,8 +308,9 @@ export class Client {
         }
       }
     } finally {
-      reader.releaseLock();
-      await r.body.cancel().catch(() => undefined);
+      // The response body is locked to the pipe, so cancel through the reader: that cancels the
+      // body too and closes the connection when the caller stops early (break, return or a throw).
+      await reader.cancel().catch(() => undefined);
     }
   }
 
