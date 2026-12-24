@@ -261,6 +261,16 @@ def verify_jws(token: str, jwks: dict[str, Any], algs: tuple[str, ...] = SIGNING
     return claims
 
 
+def _same(given: str, expected: str) -> bool:
+    """Constant-time equality that refuses, rather than raising TypeError, when either side has non-ASCII characters.
+
+    hmac.compare_digest rejects str with non-ASCII characters, and a cookie (read as Latin-1) or a token claim can carry them;
+    comparing the UTF-8 bytes keeps the check constant-time and turns such a value into a plain mismatch. surrogatepass
+    keeps a lone surrogate (a JSON "\\ud800" escape in a claim) from raising UnicodeEncodeError instead.
+    """
+    return hmac.compare_digest(given.encode("utf-8", "surrogatepass"), expected.encode("utf-8", "surrogatepass"))
+
+
 def validate_claims(claims: dict[str, Any], cfg: OIDCConfig, nonce: str, now: float | None = None,
                     max_age_s: float = FLOW_TTL_S) -> dict[str, Any]:
     """OpenID Connect Core 1.0, 3.1.3.7: issuer, audience, authorized party, expiry, issue time, nonce."""
@@ -280,7 +290,7 @@ def validate_claims(claims: dict[str, Any], cfg: OIDCConfig, nonce: str, now: fl
         raise OIDCError("the token has expired")
     if not isinstance(iat, (int, float)) or iat > now + LEEWAY_S or iat < now - max_age_s - LEEWAY_S:
         raise OIDCError("the token was issued at an unexpected time")
-    if not isinstance(claims.get("nonce"), str) or not hmac.compare_digest(claims["nonce"], nonce):
+    if not isinstance(claims.get("nonce"), str) or not _same(claims["nonce"], nonce):
         raise OIDCError("the token doesn't belong to this sign-in")
     if not isinstance(claims.get("sub"), str) or not claims["sub"]:
         raise OIDCError("the token names no user")
@@ -437,7 +447,7 @@ class Members:
         if not self.cfg or not value or value.count(".") != 1:
             return None
         payload, sig = value.split(".")
-        if not hmac.compare_digest(sig, self._sign(payload)):
+        if not _same(sig, self._sign(payload)):
             return None
         try:
             ident = json.loads(_b64url_decode(payload))
