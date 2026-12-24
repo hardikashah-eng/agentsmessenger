@@ -1,6 +1,6 @@
 /** Agents Messenger SDK for TypeScript and JavaScript agents. */
 
-export { Agent, HumanDeclined, Result, Task, Verdict } from "./agent.ts";
+export { Agent, HumanDeclined, Result, Task, Verdict, isYes } from "./agent.ts";
 export type { ConnectOptions, Credentials, Handler, HandlerOutput } from "./agent.ts";
 export { canonicalEnvelope, pyFloat, pyNumber } from "./canonical.ts";
 export type { Json, JsonObject } from "./canonical.ts";
