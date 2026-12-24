@@ -54,7 +54,8 @@ class StateChange(BaseModel):
 
 
 class HumanMessage(BaseModel):
-    text: str
+    # Same text limit as an envelope (models.EnvelopeIn), so a longer reply is a 422 here, not a 500 in the handler.
+    text: str = Field(max_length=20_000)
     intent: Intent = Intent.inform
     payload: dict[str, Any] = {}
 
@@ -104,10 +105,11 @@ class OnboardBody(BaseModel):
 
 
 class RoutePreview(BaseModel):
-    text: str | None = None
+    # The preview builds an EnvelopeIn from these, so they carry its limits: bad input is a 422, not a 500.
+    text: str | None = Field(None, max_length=20_000)
     capability: str | None = None
     payload: dict[str, Any] = {}
-    prefer: str | None = None
+    prefer: str | None = Field(None, pattern="^(balanced|cheapest|quality|fastest)$")
 
 
 log = logging.getLogger("agentsmessenger")
