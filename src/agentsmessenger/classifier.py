@@ -20,6 +20,7 @@ exactly the JSON asked for, with every kind one of the kinds the registered agen
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import os
@@ -340,6 +341,11 @@ class HttpClassifier:
         except urllib.error.URLError as e:
             timed_out = isinstance(e.reason, TimeoutError)
             raise ClassifierError("timeout" if timed_out else "unreachable", self._cost(sent_in, 0) if timed_out else 0.0) from None
+        # urllib wraps socket errors in URLError but passes http.client's own errors through, and they aren't OSError.
+        except http.client.IncompleteRead:  # the reply started and broke off: the model ran, so it may still be billed
+            raise ClassifierError("bad_response", self._cost(sent_in, 0)) from None
+        except http.client.HTTPException:  # not an HTTP reply: a bad status line, too many or too long headers
+            raise ClassifierError("unreachable") from None
         except (OSError, ValueError):
             raise ClassifierError("unreachable") from None
         reply, tokens_in, tokens_out = self._read(raw)
