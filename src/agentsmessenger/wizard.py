@@ -19,6 +19,18 @@ DEFAULT_SKILLS = {"claude-code": ["coding"], "codex": ["coding"], "claude-deskto
                   "gemini-cli": ["coding"], "gemini-bot": ["general"], "gemini": ["research", "writing"]}
 
 
+def _pick(raw: str, keys: list[str]) -> str | None:
+    """The option a typed number names, or None. `str.isdigit()` also passes superscripts ('²') that `int()`
+    rejects, and `int()` refuses a string past Python's digit limit, so anything it can't read names nothing."""
+    if not raw.isdecimal():
+        return None
+    try:
+        n = int(raw)
+    except ValueError:  # longer than sys.get_int_max_str_digits()
+        return None
+    return keys[n - 1] if 0 < n <= len(keys) else None
+
+
 def _choose(prompt: str, options: dict[str, dict[str, Any]], ask: Callable[[str], str]) -> str:
     keys = list(options)
     print(prompt)
@@ -26,8 +38,9 @@ def _choose(prompt: str, options: dict[str, dict[str, Any]], ask: Callable[[str]
         print(f"  {i}. {options[k]['label']}")
     while True:
         raw = ask("Choose a number: ").strip()
-        if raw.isdigit() and 1 <= int(raw) <= len(keys):
-            return keys[int(raw) - 1]
+        picked = _pick(raw, keys)
+        if picked is not None:
+            return picked
         if raw in options:
             return raw
 
@@ -40,8 +53,8 @@ def _choose_many(prompt: str, options: dict[str, dict[str, Any]], default: list[
     raw = ask(f"Numbers separated by commas [{', '.join(str(keys.index(d) + 1) for d in default)}]: ").strip()
     if not raw:
         return default
-    picked = [keys[int(x) - 1] for x in raw.replace(" ", "").split(",") if x.isdigit() and 1 <= int(x) <= len(keys)]
-    return picked or default
+    picked = [k for k in (_pick(x, keys) for x in raw.replace(" ", "").split(",")) if k is not None]
+    return list(dict.fromkeys(picked)) or default  # "1,1" picks the skill once
 
 
 def _yes(prompt: str, default: bool, ask: Callable[[str], str]) -> bool:
