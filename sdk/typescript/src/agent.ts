@@ -168,6 +168,28 @@ function toResult(out: HandlerOutput): Result {
   return new Result();
 }
 
+const APPROVE_WORDS: ReadonlySet<string> = new Set(["approve", "approved", "approves", "pass", "passed", "passes", "lgtm"]);
+const HEDGE_WORDS: ReadonlySet<string> = new Set(["but", "however", "except"]);
+
+/**
+ * Whether a reviewer's free-text reply approves. Reads the first word as a whole
+ * word, not a prefix, so "yesterday's numbers are wrong", "passing on this one"
+ * and "password leaked" are not approvals. An explicit word (approve, pass,
+ * LGTM and their -ed/-es forms) approves; a bare "yes" approves unless the
+ * first line is a question or goes on with "but", "however" or "except", the
+ * same reading as the server's `verdict_from_text` (open PR #101). Anything
+ * else rejects, because a reviewer's unclear reply must not pass the work.
+ */
+function approvesText(text: string): boolean {
+  const line = text.trim().toLowerCase().replaceAll("\u2019", "'").split("\n", 1)[0] ?? "";
+  const words = line.match(/[a-z0-9+]+(?:['-][a-z0-9]+)*/g) ?? [];
+  const first = words[0];
+  if (first !== undefined && APPROVE_WORDS.has(first)) {
+    return true;
+  }
+  return first === "yes" && !line.includes("?") && !words.some((w) => HEDGE_WORDS.has(w));
+}
+
 function toVerdict(out: HandlerOutput): Verdict {
   if (out instanceof Verdict) {
     return out;
@@ -183,7 +205,7 @@ function toVerdict(out: HandlerOutput): Verdict {
     return new Verdict(String(out["verdict"] ?? "").toLowerCase().startsWith("approve"), String(out["notes"] ?? ""), { issues });
   }
   const text = String(out ?? "");
-  return new Verdict(["approve", "yes", "pass", "lgtm"].some((w) => text.toLowerCase().startsWith(w)), text);
+  return new Verdict(approvesText(text), text);
 }
 
 export class Agent {
