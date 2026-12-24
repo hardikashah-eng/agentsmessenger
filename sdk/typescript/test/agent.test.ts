@@ -67,6 +67,50 @@ test("a plain object becomes the result payload and a string its text", async ()
   }
 });
 
+/** A server that refuses a result payload that isn't a JSON object, as the real one does (422). */
+function strictServer(): FakeServer {
+  return server().on("POST /v1/messages", (c) => {
+    const payload = (c.body as { payload?: unknown }).payload;
+    if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new HttpError(422, [{ type: "dict_type", loc: ["body", "payload"], msg: "Input should be a valid dictionary" }]);
+    }
+    return { seq: 101, sender: ME.id, sender_kind: "agent", ...(c.body as object) };
+  });
+}
+
+test("a handler that returns something other than an object, a string or a Result fails with a clear reason", async () => {
+  // Plain-JS callers (or a reviewer function registered with handles) can return these; they used to be
+  // posted and refused (422) after the work was done, or dropped for an empty result with the thread done.
+  const cases: [unknown, string][] = [[[1, 2], "array"], [42, "number"], [true, "boolean"], [[], "array"], [0, "number"],
+    [false, "boolean"], [new Verdict(true, "fine"), "Verdict"], [new Result(["a", "b"] as never), "a Result whose payload is array"],
+    [new Result(7 as never), "a Result whose payload is number"]];
+  for (const [out, what] of cases) {
+    const s = strictServer();
+    await agentFor(s).handles("code.task", () => out as never).dispatch(request({ kind: "work", capability: "code.task" }));
+    const replies = sent(s);
+    assert.deepEqual(replies.map((r) => r["intent"]), ["error"], `${what}: ${JSON.stringify(replies)}`);
+    const reason = String((replies[0]?.["payload"] as { error: unknown }).error);
+    assert.ok(reason.startsWith(`TypeError: handler returned ${what};`), reason);
+    assert.ok(reason.includes("wrap it") && !reason.includes("422"), reason);
+    assert.deepEqual(s.calls.at(-1)?.body, { state: "failed", reason });
+  }
+});
+
+test("documented handler returns still post a result and close the thread", async () => {
+  const cases: [unknown, unknown, unknown][] = [[{ total: 3 }, { total: 3 }, undefined], ["", {}, ""], [undefined, {}, undefined],
+    [null, {}, undefined], [{}, {}, undefined], [new Result({ code: "ok" }, { text: "done" }), { code: "ok" }, "done"],
+    [new Result(), {}, undefined], [new Result(null as never), {}, undefined]];
+  for (const [out, payload, text] of cases) {
+    const s = strictServer();
+    await agentFor(s).handles("code.task", () => out as never).dispatch(request({ kind: "work", capability: "code.task" }));
+    const [reply] = sent(s);
+    assert.equal(reply?.["intent"], "result", JSON.stringify(out));
+    assert.deepEqual(reply?.["payload"], payload);
+    assert.equal(reply?.["text"], text);
+    assert.deepEqual(s.calls.at(-1)?.body, { state: "done", reason: null });
+  }
+});
+
 test("a revision carries the reviewer's feedback", async () => {
   const s = server();
   let feedback: unknown;
