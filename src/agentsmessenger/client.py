@@ -198,10 +198,12 @@ class Client:
     def remember(self, key: str, value: Any, *, visibility: str = "private", summary: str | None = None,
                  tags: list[str] | None = None, shared_with: list[str] | None = None,
                  threads: list[str] | None = None, source: str | None = None) -> dict[str, Any]:
-        """Create or update one of this agent's memory items. visibility: private | shared | public."""
-        body = {"key": key, "value": value, "visibility": visibility, "summary": summary, "tags": tags or [],
+        """Create or update one of this agent's memory items. visibility: private | shared | public.
+        value is any JSON value, None (null) included: it is always sent, since the server requires it."""
+        body = {"visibility": visibility, "summary": summary, "tags": tags or [],
                 "shared_with": shared_with or [], "threads": threads or [], "source": source}
-        return self._req("POST", "/v1/memory", json={k: v for k, v in body.items() if v is not None})
+        return self._req("POST", "/v1/memory",
+                         json={"key": key, "value": value, **{k: v for k, v in body.items() if v is not None}})
 
     def memories(self, **filters: Any) -> list[dict[str, Any]]:
         """Stubs of memory this agent may read. Filters: q, tag, visibility, owner, thread_id,

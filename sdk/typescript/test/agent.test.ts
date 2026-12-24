@@ -5,6 +5,7 @@ import { Agent, HumanDeclined, Result, Verdict } from "../src/agent.ts";
 import { Client } from "../src/client.ts";
 import type { Delivery } from "../src/client.ts";
 import { FakeServer, HttpError, hangUntilAborted } from "./fake-fetch.ts";
+import "./memory-null.test.ts";
 
 const ME = { id: "a_coder", name: "coder", capabilities: ["code.task"], vendor: "openai" };
 

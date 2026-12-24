@@ -349,12 +349,13 @@ export class Client {
   }
 
   // ------------------------------------------------------------- memory
-  /** Create or update one of this agent's memory items. visibility: private | shared | public. */
+  /** Create or update one of this agent's memory items. visibility: private | shared | public.
+   * value is any JSON value, null included: it is always sent, since the server requires it. */
   remember(key: string, value: Json, o: { visibility?: "private" | "shared" | "public"; summary?: string; tags?: string[];
     sharedWith?: string[]; threads?: string[]; source?: string } = {}): Promise<JsonObject> {
     return this.call("POST", "/v1/memory", {
-      json: compact({ key, value, visibility: o.visibility ?? "private", summary: o.summary, tags: o.tags ?? [],
-        shared_with: o.sharedWith ?? [], threads: o.threads ?? [], source: o.source }),
+      json: { key, value, ...compact({ visibility: o.visibility ?? "private", summary: o.summary, tags: o.tags ?? [],
+        shared_with: o.sharedWith ?? [], threads: o.threads ?? [], source: o.source }) },
     });
   }
 
