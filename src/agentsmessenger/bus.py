@@ -302,6 +302,8 @@ class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin):
 
     @_serialized
     def update_blackboard(self, agent: AgentRecord, thread_id: str, patch: dict[str, Any]) -> Thread:
+        if agent.paused:  # as for its sends and claims: a paused agent reads, but changes nothing others see
+            raise GuardError("agent_paused", "this agent has been paused by its human observer", 423)
         t = self._thread(thread_id)
         if agent.id not in t.participants:
             raise Forbidden("not a participant of this thread")
