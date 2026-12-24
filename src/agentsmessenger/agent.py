@@ -307,7 +307,7 @@ class Agent:
         try:
             self.client.set_state(tid, "working")
             out = fn(task.payload, task)
-            res = out if isinstance(out, Result) else Result(text=out) if isinstance(out, str) else Result(payload=out or {})
+            res = _to_result(out)
             self.client.reply(e, "result", res.payload, text=res.text, cost_usd=res.cost_usd, tokens_used=res.tokens_used)
             self.client.set_state(tid, "done")
         except HumanDeclined as ex:
@@ -360,3 +360,21 @@ def _save_creds(creds: dict[str, Any]) -> None:
         CREDENTIALS.chmod(0o600)
     except OSError:
         pass
+
+
+def _to_result(out: Any) -> Result:
+    """Turn a worker handler's return value into the Result to post.
+
+    The server takes a result's payload only as a JSON object, so a handler returns a dict, a str (posted as
+    the text), a Result or None. Anything else used to be posted as is and refused (422) after the work was
+    done, or, when falsy (0, [], False), posted as an empty result; name the mistake instead."""
+    if out is None:
+        return Result()
+    if isinstance(out, str):
+        return Result(text=out)
+    res = out if isinstance(out, Result) else Result(payload=out)
+    if res.payload is not None and not isinstance(res.payload, dict):
+        what = "a Result whose payload is " if isinstance(out, Result) else ""
+        raise TypeError(f"handler returned {what}{type(res.payload).__name__}; a result is a dict, a str, a Result "
+                        "or None, so wrap it, e.g. {'items': [...]}")
+    return res
