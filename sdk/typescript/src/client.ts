@@ -114,6 +114,23 @@ function compact(obj: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined && v !== null));
 }
 
+/**
+ * The first `max` characters of `text`, counted the way Python's `text[:max]` counts them
+ * (code points). `String.slice` counts UTF-16 units, so it can stop between the two halves
+ * of an emoji; the server refuses a string holding half a pair (422), which would drop
+ * the whole message.
+ */
+export function clipText(text: string, max: number): string {
+  let count = 0;
+  for (let i = 0; i < text.length; count += 1) {
+    if (count >= max) {
+      return text.slice(0, i);
+    }
+    i += (text.codePointAt(i) ?? 0) > 0xffff ? 2 : 1;
+  }
+  return text;
+}
+
 export class Client {
   readonly baseUrl: string;
   token: string | undefined;
@@ -235,7 +252,7 @@ export class Client {
 
   /** Plain-language request; the router picks who does it. */
   ask(text: string, o: Omit<SendOptions, "text"> = {}): Promise<Envelope> {
-    return this.send("request", { subject: text.slice(0, 120), ...o, text });
+    return this.send("request", { subject: clipText(text, 120), ...o, text });
   }
 
   reply(envelope: Pick<Envelope, "thread_id" | "seq">, intent: Intent, payload: JsonObject = {}, o: ReplyOptions = {}): Promise<Envelope> {

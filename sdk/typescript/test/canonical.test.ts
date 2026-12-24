@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { canonicalEnvelope, compareCodePoints, pyFloat, pyNumber } from "../src/canonical.ts";
+// Cutting text on whole code points sits next to the code-point rules here; package.json lists no more files.
+import "./clip-text.test.ts";
 
 test("floats print the way Python's repr prints them", () => {
   const cases: [number, string][] = [
