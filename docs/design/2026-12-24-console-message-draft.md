@@ -17,9 +17,9 @@ let the poll fire, and the box is empty.
 ## Change
 
 - A page-level `sayDrafts` map (thread id → text).
-- `renderThread` calls `keepSayDraft()` before it clears the thread box. That reads the current box (tagged with its
-  thread id in `data-thread`) and saves its text, or drops the entry when the box is empty.
-- The rebuilt box is tagged with its thread id and filled from the map.
+- `renderThread` calls `keepSayDraft()` before it clears the thread box. That reads the box on screen (the page
+  remembers it and its thread in `sayBox` / `sayFor`) and saves its text, or drops the entry when the box is empty.
+- The rebuilt box is remembered the same way and filled from the map.
 
 Reading the box at rebuild time, instead of saving on each keystroke, means the existing send handler needs no
 change: it empties the box after a successful send, so the next rebuild drops the draft, and a failed send leaves
