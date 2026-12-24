@@ -169,3 +169,34 @@ test("run advertises handled capabilities, serves the inbox and stops cleanly", 
   assert.deepEqual((put?.body as { capabilities: string[] }).capabilities, ["code.review", "code.task"]);
   assert.equal(s.calls.find((c) => c.path === "/v1/inbox")?.query.get("wait"), "1");
 });
+
+const SCHEDULED_ME = {
+  id: "a_writer", name: "writer", capabilities: ["text.edit"], vendor: "muse", kind: "muse", pickup_window_s: 3600,
+  description: "writes", rates: { "text.write": 0.01 }, skills: [{ id: "text.edit", description: "edits prose", tags: ["writing"] }],
+  paused: false, registered_at: "2026-12-01T00:00:00Z", last_seen: null,
+};
+
+test("syncCapabilities keeps skills, kind and pickup window when a handler adds a capability", async () => {
+  const s = new FakeServer()
+    .on("GET /v1/me", () => SCHEDULED_ME)
+    .on("PUT /v1/me", (c) => ({ ...SCHEDULED_ME, ...(c.body as object) }));
+  const agent = agentFor(s);
+  agent.handles("text.write", () => "done");
+  await agent.syncCapabilities();
+  const puts = s.calls.filter((c) => c.method === "PUT");
+  assert.equal(puts.length, 1);
+  // PUT /v1/me replaces the whole card, so every card field goes back; record-only fields don't.
+  assert.deepEqual(puts[0]?.body, {
+    name: "writer", capabilities: ["text.edit", "text.write"], vendor: "muse", kind: "muse", pickup_window_s: 3600,
+    description: "writes", rates: { "text.write": 0.01 }, skills: SCHEDULED_ME.skills,
+  });
+  assert.equal((await agent.me())["pickup_window_s"], 3600);
+});
+
+test("syncCapabilities sends nothing when every handled capability is already advertised", async () => {
+  const s = new FakeServer().on("GET /v1/me", () => SCHEDULED_ME);
+  const agent = agentFor(s);
+  agent.handles("text.edit", () => "done");
+  await agent.syncCapabilities();
+  assert.deepEqual(s.calls.map((c) => `${c.method} ${c.path}`), ["GET /v1/me"]);
+});

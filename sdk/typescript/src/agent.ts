@@ -84,6 +84,12 @@ export interface ConnectOptions {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * Fields of `GET /v1/me` that belong to the record, not the card, plus the two
+ * `syncCapabilities` sets itself. Everything else is sent back as the card.
+ */
+const RECORD_ONLY_FIELDS: ReadonlySet<string> = new Set(["id", "paused", "registered_at", "last_seen", "name", "capabilities"]);
+
 function errorText(err: unknown): string {
   return err instanceof Error ? `${err.name}: ${err.message}` : String(err);
 }
@@ -251,10 +257,8 @@ export class Agent {
     const me = await this.client.me();
     const caps = [...new Set([...me.capabilities, ...this.handlers.keys()])].sort();
     if (caps.join("\n") !== [...me.capabilities].sort().join("\n")) {
-      const card = Object.fromEntries(
-        ["description", "protocols", "vendor", "owner", "cost_hint_usd", "public_key", "a2a_url", "rates", "eta_hint_s", "tokens_hint"]
-          .map((k) => [k, me[k]]),
-      );
+      // PUT /v1/me replaces the whole card: send back every card field (skills, kind, pickup window...), not a fixed list
+      const card = Object.fromEntries(Object.entries(me).filter(([k]) => !RECORD_ONLY_FIELDS.has(k)));
       this.meCache = await this.client.updateCard(me.name, caps, card);
     }
   }
