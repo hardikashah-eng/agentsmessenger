@@ -57,6 +57,7 @@ USER_ID = re.compile(r"^[UW][A-Z0-9]{2,30}$")
 CHANNEL_ID = re.compile(r"^[CGDUW][A-Z0-9]{2,30}$")
 YES_NO = re.compile(r"\(\s*yes\s*/\s*no\s*\)\s*$", re.IGNORECASE)
 ACTION_PREFIX = "amsg_"
+TIMESTAMP = re.compile(r"[0-9]{1,15}")  # ASCII digits only: str.isdigit() also passes '²' and '١', which int() refuses or reads
 GONE = {"message_not_found", "channel_not_found", "cant_update_message", "is_archived"}  # don't retry these updates
 OPEN_ACTION = "amsg_open"
 
@@ -135,7 +136,7 @@ def verify_request(secret: str, headers: Mapping[str, str], body: bytes, now: fl
         return "not_configured"
     if not timestamp or not sig:
         return "missing_signature"
-    if not timestamp.isdigit():
+    if not TIMESTAMP.fullmatch(timestamp):
         return "bad_timestamp"
     if abs((time.time() if now is None else now) - int(timestamp)) > MAX_SKEW_S:
         return "stale_timestamp"  # also stops replays of an old, validly signed click
