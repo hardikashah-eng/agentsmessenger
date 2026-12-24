@@ -27,7 +27,7 @@ import os
 import re
 import socket
 from typing import Any, Callable
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 from fastapi import Depends, FastAPI, Request
@@ -131,6 +131,17 @@ def card_urls(url: str) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+def agent_endpoint(link: str) -> str:
+    """The agent's own address for a pasted link. A link to its card under /.well-known/ means the address
+    the card sits under (where `amsg a2a-proxy` sends its JSON-RPC calls), never the card file itself.
+    Like every other link, it comes from what the owner pasted, not from the card's own url."""
+    parts = urlsplit(link)
+    cut = (parts.path + "/").find("/.well-known/")
+    if cut < 0:
+        return link.rstrip("/")
+    return urlunsplit((parts.scheme, parts.netloc, parts.path[:cut], "", "")).rstrip("/")
+
+
 def discover(url: str, fetch: Fetch) -> tuple[dict[str, Any], str] | None:
     """The first A2A Agent Card found for a link, with the address it came from."""
     for candidate in card_urls(url):
@@ -226,7 +237,7 @@ def resolve(text: str, *, taken: set[str] | None = None, fetch: Fetch | None = N
         except NotAllowed as e:
             return _miss(str(e))
         if found:
-            return _from_card(found[0], found[1], link.rstrip("/"), taken)
+            return _from_card(found[0], found[1], agent_endpoint(link), taken)
         return _miss(f"No agent answered at {host}. If it's an app that can use an MCP server, choose \"Something else\".")
 
     # name@host: an agent on someone else's messenger, or any site that publishes an Agent Card.
