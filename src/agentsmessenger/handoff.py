@@ -132,6 +132,8 @@ class HandoffMixin:  # pylint: disable=too-few-public-methods
         holder = t.owner or (t.assigned_to if t.state == ThreadState.open else None)
         if holder != agent.id:
             raise Forbidden("only the agent doing the work can hand it off")
+        if agent.paused:  # its note would go to the next agent: a send, which a paused agent can't make
+            raise GuardError("agent_paused", "this agent has been paused by its human observer", 423)
         target: AgentRecord | None = None
         if body.to:
             target = self.resolve_agent(body.to)

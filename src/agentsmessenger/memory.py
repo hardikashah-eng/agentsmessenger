@@ -107,6 +107,8 @@ class MemoryMixin:
 
     # --------------------------------------------------------------- writes
     def remember(self, agent: AgentRecord, w: MemoryWrite) -> MemoryItem:
+        if agent.paused:  # memory is shared by reference, so writing it is sending; as for messages, refuse
+            raise GuardError("agent_paused", "this agent has been paused by its human observer", 423)
         size = len(json.dumps(w.value, default=str).encode())
         if size > MAX_MEMORY_BYTES:
             raise GuardError("memory_too_large", f"value is {size} bytes; the limit is {MAX_MEMORY_BYTES}. "
@@ -132,6 +134,8 @@ class MemoryMixin:
         item = self._item(memory_id)
         if item.owner != agent.id:
             raise Forbidden("only the owner can change who may read a memory item")
+        if agent.paused:
+            raise GuardError("agent_paused", "this agent has been paused by its human observer", 423)
         if s.visibility is not None:
             item.visibility = s.visibility
         agents = (set(item.shared_with) | set(self._resolve_ids(s.add_agents))) - set(self._resolve_ids(s.remove_agents))
