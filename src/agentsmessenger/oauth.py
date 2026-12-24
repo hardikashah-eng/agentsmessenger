@@ -25,6 +25,7 @@ import base64
 import hashlib
 import html
 import os
+import re
 import secrets
 from datetime import timedelta
 from typing import Any, Callable
@@ -107,9 +108,9 @@ def read_owner_key(owner: Owner | None, key: str, who: str, is_observer: Callabl
 
 def _guess_kind(client_name: str) -> str:
     n = client_name.lower()
-    if "chatgpt" in n or "openai" in n or "dot" in n:
+    if "chatgpt" in n or "openai" in n or re.search(r"(?<![a-z0-9])dots?(?![a-z0-9])", n):  # whole word: not "Anecdote"
         return "dots"
-    if "muse" in n or "meta" in n:
+    if re.search(r"(?<![a-z0-9])(?:muse|meta)(?![a-z0-9])", n):  # whole word: not "Metabase" or "Museum"
         return "muse"
     if "gemini" in n or "google" in n:
         return "gemini"
