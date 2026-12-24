@@ -397,11 +397,13 @@ class SlackCards:
             self._run_lock.release()
 
     def _run(self, now: datetime) -> dict[str, Any]:
-        items = self.waiting()
-        live = {i["key"]: i for i in items}
-        with self._lock:
+        with self._lock:  # read what waits under the card lock, so a click can't close a card between the two
+            items = self.waiting()
+            live = {i["key"]: i for i in items}
             state = self._state()
-            carded = {c["key"] for c in state["cards"].values()}
+            # A closed card doesn't stand for its key: when the same decision waits on the owner again (a question
+            # asked during the review was answered, or the task was paused and resumed), it gets a new card.
+            carded = {c["key"] for c in state["cards"].values() if c.get("status") != "closed"}
             state["failures"] = {k: f for k, f in state["failures"].items() if k in live}
             to_post = [i for i in items if i["key"] not in carded and
                        datetime.fromisoformat(state["failures"].get(i["key"], {}).get("next_at", now.isoformat())) <= now]
