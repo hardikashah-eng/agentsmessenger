@@ -507,6 +507,9 @@ class A2AProxy:
             self.messenger.set_state(tid, "working")
             task = self.remote.send(e.get("payload") or {}, e.get("text"), blocking=True,
                                     skill=(e.get("to") or {}).get("capability"))
+            if "status" not in task and isinstance(task.get("parts"), list):
+                self._post_message(e, task)  # a direct Message answer: final, with no task to poll
+                return
             deadline = time.monotonic() + self.max_wait
             # Read the state as status_name does: an A2A 1.0 peer says TASK_STATE_COMPLETED, a 0.3 peer completed.
             while status_name(task["status"]) not in STOP_STATES and time.monotonic() < deadline:
@@ -530,6 +533,13 @@ class A2AProxy:
                 self.messenger.set_state(tid, "failed", "proxy error")
             except Exception:  # pylint: disable=broad-exception-caught  # best effort while already failing
                 pass
+
+    def _post_message(self, request: dict[str, Any], message: dict[str, Any]) -> None:
+        """Post a peer's direct Message reply to message/send as the result and finish the thread."""
+        payload, text, _ = parts_to_content(message["parts"])
+        meta = {"a2a_message_id": message.get("messageId"), "a2a_state": "completed"}
+        self.messenger.reply(request, "result", {**payload, "_a2a": meta}, text=text)
+        self.messenger.set_state(request["thread_id"], "done")
 
     def _handle_stream(self, request: dict[str, Any], tags: list[dict[str, Any]], thread: dict[str, Any]) -> None:
         tid, seq = request["thread_id"], request["seq"]
