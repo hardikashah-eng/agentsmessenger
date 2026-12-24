@@ -185,7 +185,10 @@ def create_app(bus: Bus | None = None, observer_token: str | None = None, open_r
 
     # ------------------------------------------------------------------ auth
     def is_observer(token: str | None) -> bool:
-        return bool(token) and hmac.compare_digest(token, observer_token)  # type: ignore[arg-type]
+        if not token:
+            return False
+        # Compare bytes: hmac.compare_digest raises TypeError on non-ASCII str, which a raw header or ?token= can carry.
+        return hmac.compare_digest(token.encode("utf-8"), observer_token.encode("utf-8"))  # type: ignore[union-attr]
 
     def agent_auth(authorization: str | None = Header(None)) -> AgentRecord:
         tok = _bearer(authorization)

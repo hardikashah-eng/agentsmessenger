@@ -48,6 +48,14 @@ def _scrypt(password: str, salt: bytes) -> bytes:
     return hashlib.scrypt(password.encode(), salt=salt, n=2 ** 14, r=8, p=1, dklen=32)
 
 
+def same_secret(given: str | None, expected: str | None) -> bool:
+    """Constant-time comparison that answers False, not TypeError, when either side has non-ASCII
+    characters (hmac.compare_digest refuses such str); headers, cookies and query strings can carry them."""
+    if not given or not expected:
+        return False
+    return hmac.compare_digest(given.encode("utf-8"), expected.encode("utf-8"))
+
+
 class Owner:
     """Password, session cookies and the observer token, kept in the store's settings."""
 
@@ -75,7 +83,7 @@ class Owner:
         if self.has_password:
             return False
         env = os.environ.get("AMSG_SETUP_CODE")
-        if code and (hmac.compare_digest(code, self.observer_token) or (env and hmac.compare_digest(code, env))):
+        if same_secret(code, self.observer_token) or same_secret(code, env):
             return True
         return self.claim_open()
 
@@ -116,7 +124,7 @@ class Owner:
         if not value or "." not in value:
             return False
         exp, sig = value.split(".", 1)
-        return exp.isdigit() and int(exp) > time.time() and hmac.compare_digest(sig, self._sign(exp))
+        return exp.isdigit() and int(exp) > time.time() and same_secret(sig, self._sign(exp))
 
     def signed_in(self, request: Request) -> bool:
         return self.valid_session(request.cookies.get(COOKIE))
