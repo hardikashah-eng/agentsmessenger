@@ -61,7 +61,8 @@ def test_naming_an_agent_whose_price_is_more_than_it_has_left_is_refused():
         send(bus, AskBody(text="@coder fix the signup bug"))
     assert e.value.code == "cost_cap_reached"
     assert "$0.02" in e.value.message and "$0.01" in e.value.message
-    assert len(bus.store.list_threads()) == 1  # only the finished task
+    # Only the finished task (the 80% cap warning to the owner is a thread of its own).
+    assert len([t for t in bus.store.list_threads() if not t.blackboard.get("cap_warning")]) == 1
 
 
 def test_the_spending_cap_for_all_agents_also_applies():

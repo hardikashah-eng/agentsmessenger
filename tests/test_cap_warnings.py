@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import pytest
 from fastapi.testclient import TestClient
 
-from agentsmessenger import Bus, Store, caps
+from agentsmessenger import Bus, Store, caps, home
 from agentsmessenger.cap_warnings import parse_choice, raise_amount
 from agentsmessenger.caps import ALL, AgentCapsIn
 from agentsmessenger.guards import GuardConfig, GuardError
@@ -26,6 +26,7 @@ DAY2 = datetime(2026, 12, 22, 0, 1, tzinfo=timezone.utc)
 def fixed_day(monkeypatch):
     monkeypatch.delenv("AMSG_TIMEZONE", raising=False)
     monkeypatch.setattr(caps, "utcnow", lambda: DAY1)
+    monkeypatch.setattr(home, "utcnow", lambda: DAY1)  # the home check passes its own clock to cap_status
 
 
 def make_bus(daily_cap=None, warn_at=0.8, step=0.5):

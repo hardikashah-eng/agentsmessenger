@@ -23,7 +23,7 @@ def test_waits_for_an_active_invitee():
     bus, tid, a, _ = auction()
     bus.submit_bid(bus.store.get_agent(a.id), tid, 0.02)
     assert bus.get_thread(tid).market["status"] == "open"   # b can still bid
-    assert bus.tick(utcnow() + timedelta(seconds=5)) == []
+    assert not bus.tick(utcnow() + timedelta(seconds=5))
 
 
 def test_closes_on_the_last_bid_when_the_rest_are_paused():

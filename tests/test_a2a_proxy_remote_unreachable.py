@@ -35,7 +35,7 @@ class _NoMessenger:
 @pytest.mark.parametrize(("answer", "expected"), [
     (_refuse, "ConnectError: [Errno 111] Connection refused"),
     (_no_card, f"RuntimeError: no agent card at {REMOTE}"),
-    (_not_json, "JSONDecodeError"),
+    (_not_json, f"RuntimeError: no agent card at {REMOTE}"),
 ])
 def test_a2a_proxy_reports_an_unreadable_remote_card_without_a_traceback(monkeypatch, capsys, answer, expected):
     def remote_client(url, token=None):

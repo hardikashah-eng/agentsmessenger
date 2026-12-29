@@ -48,7 +48,7 @@ def _serialized(fn: F) -> F:
     return wrapper  # type: ignore[return-value]
 
 
-class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin, CapWarningMixin):
+class Bus(MemoryMixin, RouterMixin, MarketMixin, HandoffMixin, CapsMixin, CapWarningMixin):  # pylint: disable=too-many-ancestors
     def __init__(self, store: Store | None = None, guard_config: GuardConfig | None = None,
                  signer: ServerSigner | None = None, require_signatures: bool = False,
                  router: RouterConfig | None = None, market: MarketConfig | None = None,
