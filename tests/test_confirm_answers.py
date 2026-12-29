@@ -35,7 +35,7 @@ def _confirm(answer):
 def test_a_refusal_or_unclear_answer_does_not_confirm(answer):
     confirmed, client = _confirm(answer)
     assert confirmed is False
-    assert client.asked == [("t1", "ask_human", {"amount": 84}, "Pay 84? (yes/no)")]
+    assert client.asked == [("t1", "ask_human", {"amount": 84, "options": ["Yes", "No"]}, "Pay 84? (yes/no)")]
 
 
 @pytest.mark.parametrize("answer", ["yes", "Y", "YES!", "yes please", "ok", "Okay.", "go ahead", "Go for it",

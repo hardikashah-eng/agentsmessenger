@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from agentsmessenger import Bus, Store
+from agentsmessenger import Bus, Store, a2a
 from agentsmessenger.a2a import agent_card, inbound_a2a
 from agentsmessenger.a2a_inbound import (
     INVALID_PARAMS, NOTIFICATION_TOKEN_HEADER, SIGNATURE_HEADER, InboundLimits, RpcError, check_webhook, jwks,
@@ -106,10 +106,8 @@ class World:
         return lambda: self.bus.set_state(self.worker, tid, ThreadState.failed, "could not add")
 
     def cancel(self, tid):
-        def move():
-            self.bus.update_blackboard(self.caller, tid, {"a2a_canceled": True})
-            self.bus.set_state(self.caller, tid, ThreadState.failed, "canceled via A2A")
-        return move
+        # The real handler: agents can't set the cancel mark on the blackboard themselves.
+        return lambda: a2a._tasks_cancel(self.bus, self.caller, {"id": tid})  # pylint: disable=protected-access
 
 
 def frames(chunks: list[bytes]) -> list[tuple[str, dict]]:
